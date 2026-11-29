@@ -1,3 +1,4 @@
+import 'audit_history_screen.dart';
 import 'api_health_status.dart';
 import 'app_navigation_controller.dart';
 import 'admin_pin_screen.dart';
@@ -638,7 +639,10 @@ class _BudowaAppState extends State<BudowaApp> {
         throw Exception('Некоректна відповідь API');
       }
       if (decoded['ok'] != true) {
-        if (decoded['error'] == 'ADMIN_PIN_REQUIRED') adminSession = null;
+        if (decoded['error'] == 'ADMIN_PIN_REQUIRED') {
+          adminSession = null;
+          if (mounted) setState(() => canWriteTest = false);
+        }
         throw Exception('${decoded['error'] ?? 'API_ERROR'}');
       }
       return decoded;
@@ -669,7 +673,7 @@ class _BudowaAppState extends State<BudowaApp> {
       if (health.role == 'admin') {
         // A Google account alone must not grant admin access.
         if (result['adminPinRequired'] != true) {
-          throw Exception('Сервер v0.6 із паролями адміністраторів ще не налаштовано.');
+          throw Exception('Сервер із PIN адміністраторів ще не налаштовано.');
         }
         final verified = await navigation.push<bool>(AdminPinScreen(
           adminEmail: signed.email,
@@ -749,7 +753,7 @@ class _BudowaAppState extends State<BudowaApp> {
         final result = await request({
           'action': 'read', 'book': selectedBook, 'tab': selectedTab,
           'start': startRow, 'limit': pageSize,
-          if (page == 0 && (apiVersion == '0.5' || apiVersion == '0.6')) 'includeMeta': true,
+          if (page == 0 && (apiVersion == '0.5' || apiVersion == '0.6' || apiVersion == '0.7')) 'includeMeta': true,
           if (page == 0) 'includePresentation': true,
         }, freshToken);
         if (page == 0) palette = SheetPresentation.fromResponse(result);
@@ -824,6 +828,25 @@ class _BudowaAppState extends State<BudowaApp> {
     }
   }
 
+  Future<void> openAuditHistory() async {
+    final signed = account;
+    if (role != 'owner' || signed == null || apiVersion != '0.7') return;
+    await navigation.push<void>(AuditHistoryScreen(loadPage: (selectedBook, cursor) async {
+      if (account != signed || role != 'owner') {
+        throw Exception('Потрібно увійти як власник.');
+      }
+      final freshToken = (await signed.authentication).idToken;
+      if (freshToken == null) throw Exception('Не вдалося оновити авторизацію.');
+      return request({
+        'action': 'history',
+        'book': selectedBook,
+        'tab': selectedBook == 'hours' ? 'Робочі години' : 'Операції',
+        'includeDetails': true,
+        if (cursor != null) 'beforeRow': cursor,
+      }, freshToken);
+    }));
+  }
+
   Future<void> logout() async {
     adminSession = null;
     if (mounted) setState(() {
@@ -859,6 +882,9 @@ class _BudowaAppState extends State<BudowaApp> {
             )
           : Scaffold(
         appBar: AppBar(title: const Text('BUDOWA GROUP — TEST'), actions: [
+          if (loggedIn && role == 'owner' && apiVersion == '0.7')
+            IconButton(onPressed: busy ? null : openAuditHistory,
+              icon: const Icon(Icons.history), tooltip: 'Історія дій'),
           if (loggedIn) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Вийти')
         ]),
         body: Container(

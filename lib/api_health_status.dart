@@ -20,8 +20,13 @@ class ApiHealthStatus {
     }
 
     final capabilities = response['capabilities'];
-    final canWrite = role == 'owner' &&
-        (response['version'] == '0.5' || response['version'] == '0.6') &&
+    final versionSupportsOwner = role == 'owner' &&
+        const ['0.5', '0.6', '0.7'].contains(response['version']);
+    final versionSupportsAdmin = role == 'admin' &&
+        response['version'] == '0.7' &&
+        response['adminPinVerified'] == true &&
+        response['adminPinRequired'] == false;
+    final canWrite = (versionSupportsOwner || versionSupportsAdmin) &&
         response['dataSource'] == 'BG TEST Android API' &&
         capabilities is Map &&
         capabilities['write'] == true &&

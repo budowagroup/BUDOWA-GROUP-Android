@@ -1,8 +1,9 @@
 /**
  * BUDOWA GROUP TEST — additional admin PIN verification.
  *
- * IMPORTANT: The script property READ_ONLY_ADMINS must contain two real
- * administrator emails in the same order as ADMIN_PIN_SETUP_1 and _2.
+ * IMPORTANT: The legacy-named script property READ_ONLY_ADMINS contains two or three
+ * unique administrator emails. Append the third email without moving existing entries.
+ * ADMIN_PIN_SETUP_N corresponds to its position; existing hashes are preserved if omitted.
  * No PINs, salts, pepper or hashes may be committed to GitHub or APK.
  * Only the project owner executes bgInitializeAdminPins from Apps Script.
  */
@@ -15,8 +16,9 @@ function bgAdminEmails_() {
     .getProperty('READ_ONLY_ADMINS') || '';
   var emails=raw.split(',').map(function(x){return x.trim().toLowerCase();})
     .filter(function(x){return x!=='';});
-  if (emails.length!==2 || emails[0]===emails[1] ||
-      emails.some(function(email){return !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);})) {
+  if ((emails.length!==2 && emails.length!==3) ||
+      emails.some(function(email,index){return emails.indexOf(email)!==index ||
+        email===BG_TEST.owner || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);})) {
     throw new Error('ADMIN_LIST_NOT_CONFIGURED');
   }
   return emails;
@@ -40,37 +42,42 @@ function bgSame_(a,b) {
   return diff===0;
 }
 /**
- * OWNER SETUP (run manually in Apps Script editor, NOT via the public API):
- * 1) Set Script Properties ADMIN_PIN_SETUP_1 and ADMIN_PIN_SETUP_2 temporarily.
- * 2) Run bgInitializeAdminPins() once in the editor.
- * 3) Function stores keyed digests, deletes plaintext setup properties and
- *    never logs secrets. Check they disappeared from Project Settings.
+ * OWNER SETUP (Apps Script editor only; never via public API):
+ * Append the new administrator in READ_ONLY_ADMINS and temporarily set
+ * ADMIN_PIN_SETUP_3 (or the actual entry number). Existing hashes and pepper
+ * are retained. Run bgInitializeAdminPins; plaintext setup values are removed.
  */
 function bgInitializeAdminPins() {
   var props=PropertiesService.getScriptProperties();
-  var admins=bgAdminEmails_();
-  var pending=[
-    props.getProperty('ADMIN_PIN_SETUP_1'),
-    props.getProperty('ADMIN_PIN_SETUP_2')
-  ];
-  if (pending.some(function(pin){
-    return typeof pin!=='string' || pin.length<7 || pin.length>128;
-  })) throw new Error('ADMIN_PIN_SETUP_INCOMPLETE');
   var lock=LockService.getScriptLock();
   if (!lock.tryLock(15000)) throw new Error('BUSY_RETRY');
   try {
+    var admins=bgAdminEmails_();
     var pepper=props.getProperty('ADMIN_PIN_PEPPER');
+    var pending=admins.map(function(email,i){
+      var name='ADMIN_PIN_SETUP_'+(i+1);
+      var pin=props.getProperty(name);
+      var hashKey='ADMIN_PIN_HASH_'+bgPinKey_(email);
+      if (pin!==null && pin!==undefined) {
+        if (typeof pin!=='string' || pin.length<7 || pin.length>128) {
+          throw new Error('ADMIN_PIN_SETUP_INCOMPLETE');
+        }
+      } else if (!pepper || !props.getProperty(hashKey)) {
+        throw new Error('ADMIN_PIN_SETUP_INCOMPLETE');
+      }
+      return {name:name,pin:pin,email:email,hashKey:hashKey};
+    });
     if (!pepper) {
       pepper=Utilities.getUuid()+Utilities.getUuid()+Utilities.getUuid();
       props.setProperty('ADMIN_PIN_PEPPER',pepper);
     }
-    for (var i=0;i<2;i++) {
-      var key='ADMIN_PIN_HASH_'+bgPinKey_(admins[i]);
-      props.setProperty(key,bgPinHash_(admins[i],pending[i],pepper));
-    }
-    props.deleteProperty('ADMIN_PIN_SETUP_1');
-    props.deleteProperty('ADMIN_PIN_SETUP_2');
-    return 'ADMIN_PINS_CONFIGURED'; // No PIN, hash or pepper is returned.
+    pending.forEach(function(entry){
+      if (entry.pin!==null && entry.pin!==undefined) {
+        props.setProperty(entry.hashKey,bgPinHash_(entry.email,entry.pin,pepper));
+        props.deleteProperty(entry.name);
+      }
+    });
+    return 'ADMIN_PINS_CONFIGURED';
   } finally {
     lock.releaseLock();
   }

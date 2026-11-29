@@ -30,13 +30,43 @@ void main() {
     expect(health.canWriteTest, isTrue);
   });
 
-  test('admin is always read-only despite server write flags', () {
+  test('legacy admin is read-only despite server write flags', () {
     final health = ApiHealthStatus.fromResponse({
       'ok': true, 'role': 'admin', 'version': '0.5',
       'dataSource': 'BG TEST Android API',
       'capabilities': {'write': true, 'create': true, 'update': true},
     });
     expect(health.canWriteTest, isFalse);
+  });
+
+  test('v0.7 admin requires verified PIN and all capabilities', () {
+    final response = <String, dynamic>{
+      'ok': true, 'role': 'admin', 'version': '0.7',
+      'dataSource': 'BG TEST Android API',
+      'adminPinVerified': true, 'adminPinRequired': false,
+      'capabilities': {'write': true, 'create': true, 'update': true},
+    };
+    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isTrue);
+    response['adminPinVerified'] = false;
+    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
+    response['adminPinVerified'] = true;
+    response['adminPinRequired'] = true;
+    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
+    response['adminPinRequired'] = false;
+    response['capabilities'] = {'write': true, 'create': true, 'update': false};
+    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
+    response['capabilities'] = {'write': true, 'create': true, 'update': true};
+    response['version'] = '0.6';
+    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
+  });
+
+  test('v0.7 owner requires explicit TEST caps but not an admin PIN', () {
+    final health = ApiHealthStatus.fromResponse({
+      'ok': true, 'role': 'owner', 'version': '0.7',
+      'dataSource': 'BG TEST Android API',
+      'capabilities': {'write': true, 'create': true, 'update': true},
+    });
+    expect(health.canWriteTest, isTrue);
   });
 
   test('partial flags fail closed', () {

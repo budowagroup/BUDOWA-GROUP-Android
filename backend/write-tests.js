@@ -123,14 +123,14 @@ function financeValues(overrides={}){
 const create={action:'create',book:'finance',tab:'Операції',
   values:financeValues(),requestId:'writeTestCreate0001'};
 test('create adds one TEST operation without modifying previous row',()=>{
-  const r=ctx.bgWrite_(create,'owner@example.com');
+  const r=ctx.bgWrite_(create,'owner@example.com','owner');
   assert.equal(r.rowNumber,5);
   assert.equal(finance.cell(5,2).value,'20.11.2026');
   assert.equal(finance.cell(5,4).value,125.5);
   assert.equal(finance.cell(4,6).value,'Original note');
 });
 test('idempotent request does not create duplicate',()=>{
-  const r=ctx.bgWrite_(create,'owner@example.com');
+  const r=ctx.bgWrite_(create,'owner@example.com','owner');
   assert.equal(r.rowNumber,5);
   assert.equal(finance.cell(6,2).value,'');
 });
@@ -144,7 +144,7 @@ test('edit updates existing record in place',()=>{
   const req={action:'update',book:'finance',tab:'Операції',rowNumber:5,
     expected:expected(5),values:financeValues({'5':'Edited note'}),
     requestId:'writeTestUpdate0002'};
-  const r=ctx.bgWrite_(req,'owner@example.com');
+  const r=ctx.bgWrite_(req,'admin@example.com','admin');
   assert.equal(r.rowNumber,5);
   assert.equal(finance.cell(5,6).value,'Edited note');
 });
@@ -241,5 +241,49 @@ test('edit work-hours record in place without duplicate or formula replacement',
   assert.equal(hours.cell(4,15).value,'TEST edited hours');
   assert.equal(hours.cell(5,1).value,'');
   for(const col of [7,8,9,14]) assert.equal(hours.cell(4,col).formula,'=CALCULATE_'+col+'()');
+});
+test('audit records actor, role, time, target, and before/after values',()=>{
+  const page=ctx.bgHistoryEvents_({book:'finance',tab:'Операції'});
+  const edited=page.events.find(r=>r.action==='update'&&r.status==='DONE');
+  assert.equal(edited.actor,'admin@example.com');
+  assert.equal(edited.role,'admin');
+  assert.equal(edited.target,'finance:Операції');
+  assert.equal(edited.rowNumber,5);
+  assert.ok(!isNaN(Date.parse(edited.time)));
+  assert.equal(edited.changes.length,1);
+  assert.equal(edited.changes[0].field,'Опис');
+  assert.equal(edited.changes[0].before,'TEST transaction');
+  assert.equal(edited.changes[0].after,'Edited note');
+  const created=page.events.find(r=>r.action==='create'&&r.status==='DONE');
+  assert.equal(created.actor,'owner@example.com');
+  assert.equal(created.role,'owner');
+  assert.ok(created.changes.some(c=>c.field==='Сума'&&c.after==='125.5'));
+  assert.equal(page.nextBeforeRow,null);
+});
+test('an admin cannot replay another actor request ID',()=>{
+  error(()=>ctx.bgWrite_(create,'admin@example.com','admin'),'REQUEST_ID_CONFLICT');
+  assert.equal(finance.cell(6,2).value,'');
+});
+test('legacy audit schema extension preserves older records',()=>{
+  const audit=workbooks['1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk'].getSheetByName('_BG_APP_AUDIT');
+  audit.cell(1,9).value='';audit.cell(1,10).value='';
+  const firstId=audit.cell(2,1).value;
+  ctx.bgAudit_(ctx.bgTarget_({book:'finance',tab:'Операції'},true));
+  assert.equal(audit.cell(1,9).value,'role');
+  assert.equal(audit.cell(1,10).value,'changes');
+  assert.equal(audit.cell(2,1).value,firstId);
+});
+test('history pagination preserves all rows and old detail-less entries',()=>{
+  const audit=workbooks['1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk'].getSheetByName('_BG_APP_AUDIT');
+  for(let i=0;i<51;i++) audit.appendRow(['legacy-'+i,new Date(), 'DONE','legacy@example.test','create','finance:Операції',7,'']);
+  const first=ctx.bgHistoryEvents_({book:'finance',tab:'Операції'});
+  assert.equal(first.events.length,50);
+  assert.equal(first.events[0].hasDetails,false);
+  assert.ok(first.nextBeforeRow>2);
+  const second=ctx.bgHistoryEvents_({book:'finance',tab:'Операції',beforeRow:first.nextBeforeRow});
+  assert.ok(second.events.length>0);
+  assert.equal(second.nextBeforeRow,null);
+  const seen=new Set([...first.events,...second.events].map(row=>row.requestId));
+  assert.equal(seen.size,audit.getLastRow()-1);
 });
 console.log('Write integration tests passed: '+count);

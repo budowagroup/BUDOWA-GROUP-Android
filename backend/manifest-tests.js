@@ -27,7 +27,9 @@ assert.ok(!scopes.includes('https://www.googleapis.com/auth/spreadsheets.readonl
 assert.ok(source.includes("getProperty('ENABLE_TEST_WRITES') === 'true'"),
   'Write permission must default to disabled');
 assert.ok(source.includes("role !== 'owner'"),
-  'Only owner may enable test writes');
+  'Only owner may read audit history');
+assert.ok(source.includes("writesEnabled && adminVerified && (role === 'owner' || role === 'admin')"),
+  'Owner or verified admin must satisfy the TEST write flag');
 assert.ok(!source.includes('1Dk5qsoBVcHfPBIhmsFuKw7mezYZ1HMBir0luChjYRpI'),
   'Original employee-hours book must never be a backend write target');
 assert.ok(!source.includes('1DFvgdekEnL-ewhhDVfBTuiDcxSRvN5RPfx1OYfYVC3Y'),

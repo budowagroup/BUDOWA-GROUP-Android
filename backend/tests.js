@@ -43,7 +43,7 @@ test('zero positive rejected',()=>fails(()=>ctx.bgNumber_('0',true),'INVALID_NUM
 test('negative rejected',()=>fails(()=>ctx.bgNumber_('-2',false),'INVALID_NUMBER'));
 test('formula rejected',()=>fails(()=>ctx.bgText_('=IMPORTXML(...)'),'FORMULA_INPUT_FORBIDDEN'));
 test('owner role',()=>assert.equal(ctx.bgRole_('BIURO.BUDOWA.GROUP@GMAIL.COM'),'owner'));
-test('admin role read only',()=>assert.equal(ctx.bgRole_('ADMIN@example.com'),'admin'));
+test('admin role',()=>assert.equal(ctx.bgRole_('ADMIN@example.com'),'admin'));
 test('unknown role',()=>assert.equal(ctx.bgRole_('stranger@example.com'),'none'));
 test('finance text date',()=>assert.equal(
   ctx.bgValue_({book:'finance',tab:'Операції'},1,'2026-11-20'),'20.11.2026'));
@@ -85,7 +85,7 @@ test('all nine configured TEST tabs read as owner in read-only mode',()=>{
   }
   assert.equal(seen.length,9);
 });
-test('legacy read-only admins can read all nine tabs without write rights',()=>{
+test('authenticated admins can read all nine tabs while writes are disabled',()=>{
   const tabs = {
     hours:['Робочі години','Розрахунок','Працівники','Обʼєкти','Історія ставок'],
     finance:['Операції','Панель','Закупівельники','Довідники'],
@@ -131,13 +131,13 @@ test('missing write property fails closed, including UPDATE',()=>{
 test('read-only deployment flag rejects both create and update',()=>{
   assert.equal(call({idToken:'owner',action:'create'}).error,'TEST_WRITES_DISABLED');
   assert.equal(call({idToken:'owner',action:'update'}).error,'TEST_WRITES_DISABLED');
-  assert.equal(call({idToken:'admin',action:'create'}).error,'FORBIDDEN');
-  assert.equal(call({idToken:'admin',action:'update'}).error,'FORBIDDEN');
+  assert.equal(call({idToken:'admin',action:'create'}).error,'TEST_WRITES_DISABLED');
+  assert.equal(call({idToken:'admin',action:'update'}).error,'TEST_WRITES_DISABLED');
 });
 test('owner write flag defaults off',()=>{
   const r=call({idToken:'owner',action:'health'});
   assert.equal(r.ok,true);assert.equal(r.capabilities.write,false);
-  assert.equal(r.version,'0.6');
+  assert.equal(r.version,'0.7');
   assert.equal(r.dataSource,'BG TEST Android API');
 });
 test('owner write rejected when off',()=>{
@@ -154,11 +154,41 @@ test('only owner may read the audit history',()=>{
     call({idToken:'stranger',action:'history',book:'finance',tab:'Операції'}).error,
     'FORBIDDEN');
 });
-test('admin can read but not write',()=>{
+test('authenticated admin may create and update when TEST flag is enabled',()=>{
   props.ENABLE_TEST_WRITES='true';
   const r=call({idToken:'admin',action:'health'});
-  assert.equal(r.role,'admin');assert.equal(r.capabilities.write,false);
-  assert.equal(call({idToken:'admin',action:'create'}).error,'FORBIDDEN');
+  assert.equal(r.role,'admin');assert.equal(r.capabilities.write,true);
+  const old=ctx.bgWrite_;
+  ctx.bgWrite_=(req,email,role)=>({ok:true,actor:email,role,action:req.action});
+  for (const action of ['create','update']) {
+    const result=call({idToken:'admin',action,actor:'forged-user',role:'owner'});
+    assert.equal(result.ok,true);
+    assert.equal(result.actor,'admin@example.com');
+    assert.equal(result.role,'admin');
+    assert.equal(result.action,action);
+  }
+  ctx.bgWrite_=old;
+});
+test('write flag never grants access without a valid PIN session',()=>{
+  ctx.bgAdminSessionValid_=()=>false;
+  assert.equal(call({idToken:'admin',action:'health'}).capabilities.write,false);
+  for (const action of ['create','update']) {
+    assert.equal(call({idToken:'admin',action}).error,'ADMIN_PIN_REQUIRED');
+  }
+  ctx.bgAdminSessionValid_=()=>true;
+});
+test('third administrator is allowed; invalid duplicate list fails closed',()=>{
+  props.READ_ONLY_ADMINS='admin@example.com,other@example.com,third@example.com';
+  assert.equal(ctx.bgRole_('third@example.com'),'admin');
+  props.READ_ONLY_ADMINS='admin@example.com,other@example.com,admin@example.com';
+  assert.equal(ctx.bgRole_('admin@example.com'),'none');
+  assert.equal(ctx.bgRole_('biuro.budowa.group@gmail.com'),'owner');
+  props.READ_ONLY_ADMINS='admin@example.com,other@example.com';
+});
+test('owner-only detailed history, even when admin has write rights',()=>{
+  ctx.bgHistoryEvents_=()=>({events:[{status:'DONE'}],nextBeforeRow:null});
+  assert.equal(call({idToken:'owner',action:'history',includeDetails:true}).events[0].status,'DONE');
+  assert.equal(call({idToken:'admin',action:'history',includeDetails:true}).error,'FORBIDDEN');
 });
 test('owner can enable write',()=>{
   assert.equal(call({idToken:'owner',action:'health'}).capabilities.write,true);
