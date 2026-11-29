@@ -577,6 +577,20 @@ function bgWrite_(request,email,role) {
           existingValue!==null) {
         throw new Error('CREATE_TARGET_NOT_EMPTY');
       }
+      // Do not re-submit unchanged fields on UPDATE. In particular, Sheets
+      // may reject an unchanged historical reference with strict dropdown
+      // validation after a worker/project has been deactivated.
+      if (request.action==='update') {
+        var next=parsed[allowedColumn];
+        var sameDisplay=String(values[String(allowedColumn)]).trim()===
+          String(before[allowedColumn]||'').trim();
+        var sameValue=(typeof next==='string' && typeof existingValue==='string' &&
+          next===existingValue) ||
+          (typeof next==='number' && typeof existingValue==='number' && next===existingValue) ||
+          (next instanceof Date && existingValue instanceof Date &&
+            next.getTime()===existingValue.getTime());
+        if (sameDisplay || sameValue) continue;
+      }
       snapshot.push({
         column:allowedColumn,
         value:existingValue,
@@ -589,8 +603,8 @@ function bgWrite_(request,email,role) {
       target.book + ':' + target.tab, row, '', role || '', '', payloadHash
     ]]);
     try {
-      for (var j=0;j<cfg.editable.length;j++) {
-        var col=cfg.editable[j];
+      for (var j=0;j<snapshot.length;j++) {
+        var col=snapshot[j].column;
         var dest=target.sheet.getRange(row,col+1);
         dest.setValue(parsed[col]);
         if (parsed[col] instanceof Date) dest.setNumberFormat('dd.MM.yyyy');

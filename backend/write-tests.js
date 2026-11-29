@@ -315,4 +315,13 @@ test('an eighth active project cannot disappear from the seven-row dashboard',()
   const target=ctx.bgTarget_({book:'hours',tab:'Обʼєкти'},true);
   error(()=>ctx.bgValidateRefs_(target,{'0':'Eighth project','1':'','2':'Так','3':''},null),'DASHBOARD_CAPACITY');
 });
+test('historical update never re-writes an unchanged reference with strict validation',()=>{
+  hours.setFailOnce(4,2); // an inactive employee would now fail strict Sheet validation
+  const expected={};
+  for(const col of [0,1,2,3,4,5,9,10,11,12,14]) expected[col]=String(hours.cell(4,col+1).value);
+  const result=ctx.bgWrite_({action:'update',book:'hours',tab:'Робочі години',rowNumber:4,
+    requestId:'historicalStrict0002',expected,values:hoursValues({'1':'Inactive Employee','2':'Inactive project','14':'Strict historical edit'})},'admin@example.com','admin');
+  assert.equal(result.rowNumber,4);
+  assert.equal(hours.cell(4,15).value,'Strict historical edit');
+});
 console.log('Write integration tests passed: '+count);
