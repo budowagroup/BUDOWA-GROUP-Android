@@ -1,5 +1,5 @@
 /**
- * BUDOWA GROUP Android API — TEST ONLY, v0.7 (replacement Code.gs; requires AdminPin.gs).
+ * BUDOWA GROUP Android API — TEST ONLY, v0.8 (replacement Code.gs; requires AdminPin.gs).
  *
  * Deployment: Web app, execute as owner, access "Anyone".
  * Script properties:
@@ -29,8 +29,8 @@ var BG_TEST = {
     finance: {
       'Операції': {start:4,width:9,editable:[1,2,3,4,5,6,7,8],required:[1,2,3,4],key:1},
       'Панель': {start:3,width:6},
-      'Закупівельники': {start:4,width:4,editable:[0],required:[0],key:0,formulas:[1,2,3]},
-      'Довідники': {start:4,width:2,editable:[0],required:[0],key:0}
+      'Закупівельники': {start:4,width:4,editable:[0],required:[0],key:0,formulas:[1,2,3],lastWritableRow:10},
+      'Довідники': {start:4,width:2,editable:[0],required:[0],key:0,lastWritableRow:51}
     }
   }
 };
@@ -60,8 +60,9 @@ function doPost(e) {
     var adminVerified = role !== 'admin' || bgAdminSessionValid_(request,user);
     var enabled = writesEnabled && adminVerified && (role === 'owner' || role === 'admin');
     if (request.action === 'health') {
-      return bgOutput_({ok:true,role:role,version:'0.7',
+      return bgOutput_({ok:true,role:role,version:'0.8',
         dataSource:'BG TEST Android API',
+        testBooks:{hours:BG_TEST.ids.hours,finance:BG_TEST.ids.finance},
         adminPinRequired:role === 'admin' && !adminVerified,
         adminPinVerified:role === 'admin' && adminVerified,
         capabilities:{write:enabled,create:enabled,update:enabled}});
@@ -351,20 +352,34 @@ function bgValue_(target,index,raw) {
   }
   return v;
 }
-function bgValidateRefs_(target,values) {
+function bgValidateRefs_(target,values,previous) {
+  // Historical records may retain their own existing reference, but a new
+  // record or a changed reference must still be in the current dropdown.
+  function retained(column) {
+    return Array.isArray(previous) &&
+      String(previous[column]||'').trim()===String(values[String(column)]||'').trim();
+  }
+  // The currently verified TEST finance dashboard reserves exactly seven
+  // active object rows. Do not add an eighth invisible object.
+  if (target.book==='hours' && target.tab==='Обʼєкти' &&
+      values['2']==='Так' && !retained(2)) {
+    var active=target.sheet.getRange('C4:C53').getDisplayValues()
+      .filter(function(row){return row[0].trim()==='Так';}).length;
+    if (active>=7) throw new Error('DASHBOARD_CAPACITY');
+  }
   if (target.book==='hours' && (target.tab==='Робочі години' ||
       target.tab==='Історія ставок')) {
     var employees=target.spreadsheet.getSheetByName('Працівники')
       .getRange(target.tab==='Робочі години'?'F4:F53':'A4:A53').getDisplayValues().map(function(r){return r[0].trim();});
     var employeeName=target.tab==='Робочі години' ? values['1'] : values['0'];
-    if (employees.indexOf(employeeName)<0) {
+    if (employees.indexOf(employeeName)<0 && !retained(target.tab==='Робочі години'?1:0)) {
       throw new Error('EMPLOYEE_NOT_FOUND');
     }
   }
   if (target.book==='hours' && target.tab==='Робочі години') {
     var sites=target.spreadsheet.getSheetByName('Обʼєкти')
       .getRange('E4:E53').getDisplayValues().map(function(r){return r[0].trim();});
-    if (sites.indexOf(values['2'])<0) throw new Error('PROJECT_NOT_FOUND');
+    if (sites.indexOf(values['2'])<0 && !retained(2)) throw new Error('PROJECT_NOT_FOUND');
     [[9,10],[11,12]].forEach(function(pair){
       var month=String(values[String(pair[1])]||'').trim();
       var rule=target.sheet.getRange(4,pair[1]+1).getDataValidation();
@@ -382,21 +397,21 @@ function bgValidateRefs_(target,values) {
   if (target.book==='finance' && target.tab==='Операції') {
     var buyers=target.spreadsheet.getSheetByName('Закупівельники')
       .getRange('A4:A103').getDisplayValues().map(function(r){return r[0].trim();});
-    if (buyers.indexOf(values['2'])<0) throw new Error('BUYER_NOT_FOUND');
+    if (buyers.indexOf(values['2'])<0 && !retained(2)) throw new Error('BUYER_NOT_FOUND');
     if (values['7']) {
       var projects=target.spreadsheet.getSheetByName('Довідники')
         .getRange('B4:B53').getDisplayValues().map(function(r){return r[0].trim();});
-      if (projects.indexOf(values['7'])<0) throw new Error('PROJECT_NOT_FOUND');
+      if (projects.indexOf(values['7'])<0 && !retained(7)) throw new Error('PROJECT_NOT_FOUND');
     }
     if (values['6']) {
       var cats=target.spreadsheet.getSheetByName('Довідники')
         .getRange('A4:A51').getDisplayValues().map(function(r){return r[0].trim();});
-      if (cats.indexOf(values['6'])<0) throw new Error('CATEGORY_NOT_FOUND');
+      if (cats.indexOf(values['6'])<0 && !retained(6)) throw new Error('CATEGORY_NOT_FOUND');
     }
   }
 }
-function bgFirstEmpty_(sheet,start,key) {
-  var total=sheet.getMaxRows()-start+1;
+function bgFirstEmpty_(sheet,start,key,lastWritableRow) {
+  var total=Math.min(sheet.getMaxRows(),lastWritableRow||sheet.getMaxRows())-start+1;
   if (total<1) throw new Error('SHEET_FULL');
   var values=sheet.getRange(start,key+1,total,1).getDisplayValues();
   for (var i=0;i<values.length;i++) {
@@ -408,15 +423,16 @@ function bgAudit_(target) {
   var sheet=target.spreadsheet.getSheetByName(BG_TEST.auditName);
   if (!sheet) {
     sheet=target.spreadsheet.insertSheet(BG_TEST.auditName);
-    sheet.appendRow(['requestId','time','status','actor','action','tab','row','response','role','changes']);
+    sheet.appendRow(['requestId','time','status','actor','action','tab','row','response','role','changes','payloadHash']);
     sheet.hideSheet();
   } else {
     // Extend the existing audit schema without moving or rewriting legacy rows.
-    var header=sheet.getRange(1,9,1,2).getValues()[0];
+    var header=sheet.getRange(1,9,1,3).getValues()[0];
     if ((header[0]!=='' && header[0]!=='role') ||
-        (header[1]!=='' && header[1]!=='changes')) throw new Error('AUDIT_SCHEMA_MISMATCH');
-    if (header[0]==='' || header[1]==='') {
-      sheet.getRange(1,9,1,2).setValues([['role','changes']]);
+        (header[1]!=='' && header[1]!=='changes') ||
+        (header[2]!=='' && header[2]!=='payloadHash')) throw new Error('AUDIT_SCHEMA_MISMATCH');
+    if (header[0]==='' || header[1]==='' || header[2]==='') {
+      sheet.getRange(1,9,1,3).setValues([['role','changes','payloadHash']]);
     }
   }
   return sheet;
@@ -440,6 +456,16 @@ function bgValidateUnique_(target,values,rowNumber) {
       throw new Error('DUPLICATE_NAME');
     }
   }
+}
+function bgRequestHash_(request,cfg) {
+  var canonical=JSON.stringify([request.action,request.book,request.tab,
+    request.action==='update'?Number(request.rowNumber):null,
+    cfg.editable.map(function(c){return request.values[String(c)];}),
+    request.action==='update'?cfg.editable.map(function(c){
+      return request.expected && request.expected[String(c)];
+    }):null]);
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,canonical)).replace(/=+$/,'');
 }
 function bgWrite_(request,email,role) {
   var target=bgTarget_(request,true);
@@ -465,10 +491,10 @@ function bgWrite_(request,email,role) {
   if (typeof id!=='string' || !/^[a-zA-Z0-9_-]{12,120}$/.test(id)) {
     throw new Error('INVALID_REQUEST_ID');
   }
+  var payloadHash=bgRequestHash_(request,cfg);
   var lock=LockService.getScriptLock();
   if (!lock.tryLock(20000)) throw new Error('BUSY_RETRY');
   try {
-    bgValidateRefs_(target,values);
     var audit=bgAudit_(target);
     var earlier=bgExistingRequest_(audit,id);
     if (earlier!==null) {
@@ -477,7 +503,8 @@ function bgWrite_(request,email,role) {
       // An admin must not replay another user's request ID or another target.
       if (entry[1]!==email || entry[2]!==request.action ||
           entry[3]!==target.book+':'+target.tab ||
-          (request.action==='update' && Number(entry[4])!==Number(request.rowNumber))) {
+          (request.action==='update' && Number(entry[4])!==Number(request.rowNumber)) ||
+          audit.getRange(earlier,11).getValue()!==payloadHash) {
         throw new Error('REQUEST_ID_CONFLICT');
       }
       if (status==='DONE') {
@@ -485,16 +512,16 @@ function bgWrite_(request,email,role) {
       }
       throw new Error('REQUEST_ALREADY_STARTED');
     }
-    var row;
+    var row,current=null;
     if (request.action==='create') {
-      row=bgFirstEmpty_(target.sheet,cfg.start,cfg.key);
+      row=bgFirstEmpty_(target.sheet,cfg.start,cfg.key,cfg.lastWritableRow);
     } else {
       row=Number(request.rowNumber);
       if (!Number.isInteger(row) || row<cfg.start ||
           row>target.sheet.getMaxRows()) throw new Error('INVALID_ROW');
       var expected=request.expected;
       if (!expected || typeof expected!=='object') throw new Error('EXPECTED_REQUIRED');
-      var current=target.sheet.getRange(row,1,1,cfg.width).getDisplayValues()[0];
+      current=target.sheet.getRange(row,1,1,cfg.width).getDisplayValues()[0];
       if (!current[cfg.key]) throw new Error('ROW_NOT_FOUND');
       for (var i=0;i<cfg.editable.length;i++) {
         var idx=cfg.editable[i], key=String(idx);
@@ -503,6 +530,7 @@ function bgWrite_(request,email,role) {
         }
       }
     }
+    bgValidateRefs_(target,values,current);
     // Do not silently break references or formula lookups by renaming keys.
     // Name changes require a separate dependency-aware migration.
     if (request.action==='update' &&
@@ -556,9 +584,9 @@ function bgWrite_(request,email,role) {
       });
     }
     var ledgerRow=audit.getLastRow()+1;
-    audit.getRange(ledgerRow,1,1,10).setValues([[
+    audit.getRange(ledgerRow,1,1,11).setValues([[
       id,new Date(), 'PENDING', email, request.action,
-      target.book + ':' + target.tab, row, '', role || '', ''
+      target.book + ':' + target.tab, row, '', role || '', '', payloadHash
     ]]);
     try {
       for (var j=0;j<cfg.editable.length;j++) {

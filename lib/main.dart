@@ -184,10 +184,9 @@ class _BudowaAppState extends State<BudowaApp> {
         if (mounted) setState(() => canWriteTest = false);
         throw Exception('Сервер не дозволив TEST-запис. Перевірте Apps Script.');
       }
-      final options = await loadLookupOptions(
-        selectedBook, selectedTab,
-        (payload) => request(payload, tokenValue),
-      );
+      final options = retainOriginalReferences(selectedBook, selectedTab,
+        await loadLookupOptions(selectedBook, selectedTab,
+          (payload) => request(payload, tokenValue)), existing);
       final palette = await readPresentation(selectedBook, selectedTab, tokenValue);
       applyMonthOptions(selectedBook, selectedTab, options, palette);
       if (!mounted || account != activeAccount) return;
@@ -295,7 +294,7 @@ class _BudowaAppState extends State<BudowaApp> {
         : isOperation ? cell(record,7) : '';
     return Card(
       color: isOperation ? presentation.operationColor(cell(record,4))
-          : isWorker && cell(record,3)=='Ні' ? const Color(0xFFE06666)
+          : isWorker && cell(record,3)=='Ні' ? const Color(0xFF9EC4E8)
           : isSite && cell(record,2)=='Ні' ? const Color(0xFF9EC4E8)
           : objectName.isEmpty ? const Color(0xF5FFFFFF) : siteColor(objectName),
       margin: const EdgeInsets.only(bottom: 9),
@@ -318,7 +317,7 @@ class _BudowaAppState extends State<BudowaApp> {
             infoLine('Тип', cell(record,4)),
           if (isOperation && cell(record,3).isNotEmpty)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text(
-              cell(record,3), style: const TextStyle(fontSize: 21,
+              displayZloty(cell(record,3)), style: const TextStyle(fontSize: 21,
                 fontWeight: FontWeight.bold, color: Colors.black87))),
           if (isOperation && objectName.isNotEmpty)
             Padding(padding: const EdgeInsets.only(top: 6),
@@ -350,7 +349,9 @@ class _BudowaAppState extends State<BudowaApp> {
                         color: Color(0xFF17365B)))),
                 infoLine(columnLabel(i), cell(record,i)),
               ] else
-                infoLine(columnLabel(i), cell(record,i)),
+                infoLine(columnLabel(i),
+                  !isHours && tab == 'Закупівельники' && i >= 1
+                    ? displayZloty(cell(record,i)) : cell(record,i)),
         ]),
       ),
     );
@@ -530,7 +531,7 @@ class _BudowaAppState extends State<BudowaApp> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(label, style: const TextStyle(color: Color(0xFF51647A))),
           const SizedBox(height: 5),
-          SelectableText(value.isEmpty ? '—' : value,
+          SelectableText(value.isEmpty ? '—' : displayZloty(value),
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold,
               color: value.contains('#REF!') ? Colors.red.shade800 : const Color(0xFF17365B))),
         ]),
@@ -567,7 +568,7 @@ class _BudowaAppState extends State<BudowaApp> {
                 Padding(padding: const EdgeInsets.only(top: 5),
                   child: Row(children: [
                     SizedBox(width: 135, child: Text(pair.$1)),
-                    Expanded(child: SelectableText(valueAt(i, pair.$2))),
+                    Expanded(child: SelectableText(displayZloty(valueAt(i, pair.$2)))),
                   ])),
             ]),
           )),
@@ -578,7 +579,7 @@ class _BudowaAppState extends State<BudowaApp> {
       ),
       // The separate buyers table starts at B16:E16 (API row 13).
       // B=name, C=income, D=expenses, E=balance; never reuse object labels.
-      for (var i = 14; i < rows.length; i++)
+      for (var i = 14; i < rows.length && i <= 20; i++)
         if (valueAt(i, 1).isNotEmpty && valueAt(i, 1) != 'Закупівельник')
           Card(color: const Color(0xF5FFFFFF), child: Padding(
             padding: const EdgeInsets.all(12),
@@ -589,7 +590,7 @@ class _BudowaAppState extends State<BudowaApp> {
                 Padding(padding: const EdgeInsets.only(top: 5),
                   child: Row(children: [
                     SizedBox(width: 135, child: Text(pair.$1)),
-                    Expanded(child: SelectableText(valueAt(i, pair.$2))),
+                    Expanded(child: SelectableText(displayZloty(valueAt(i, pair.$2)))),
                   ])),
             ]),
           )),
@@ -599,7 +600,10 @@ class _BudowaAppState extends State<BudowaApp> {
   Future<Map<String, dynamic>> request(Map<String, dynamic> payload, String idToken) async {
     if (apiUrl.isEmpty) throw Exception('Не задано APPS_SCRIPT_URL');
     final uri = Uri.parse(apiUrl);
-    if (uri.scheme != 'https') throw Exception('Потрібен HTTPS');
+    if (uri.scheme != 'https' || uri.host != 'script.google.com' ||
+        !uri.path.startsWith('/macros/s/') || !uri.path.endsWith('/exec')) {
+      throw Exception('Некоректна адреса Google Apps Script');
+    }
     // Apps Script ContentService returns a 302 after POST. Dart does not
     // automatically follow 302 redirects for POST, so fetch the response
     // from Google's one-time content URL using GET (without the ID token).
@@ -670,6 +674,9 @@ class _BudowaAppState extends State<BudowaApp> {
       var result = await request({'action': 'health'}, idToken);
       if (!mounted) return;
       var health = ApiHealthStatus.fromResponse(result);
+      if (health.dataSource != 'BG TEST Android API') {
+        throw Exception('Не підтверджено TEST-джерело. Доступ заблоковано.');
+      }
       if (health.role == 'admin') {
         // A Google account alone must not grant admin access.
         if (result['adminPinRequired'] != true) {
@@ -735,6 +742,23 @@ class _BudowaAppState extends State<BudowaApp> {
       final currentAuth = await currentAccount.authentication;
       final freshToken = currentAuth.idToken;
       if (freshToken == null) throw Exception('Не вдалося оновити Google ID Token. Увійдіть повторно.');
+      final healthResponse = await request({'action':'health'},freshToken);
+      final refreshed = ApiHealthStatus.fromResponse(healthResponse);
+      if (!mounted || account != currentAccount || book != selectedBook ||
+          tab != selectedTab) return;
+      if (refreshed.role != role || refreshed.dataSource != 'BG TEST Android API') {
+        setState(() => canWriteTest = false);
+        throw Exception('Права доступу змінено. Увійдіть повторно.');
+      }
+      setState(() {
+        canWriteTest = refreshed.canWriteTest;
+        apiVersion = refreshed.version;
+        apiDataSource = refreshed.dataSource;
+      });
+      if (role == 'admin' && healthResponse['adminPinVerified'] != true) {
+        adminSession = null;
+        throw Exception('Сесію адміністратора завершено. Вийдіть і увійдіть із PIN.');
+      }
       // Read every record, including those after fully empty page blocks.
       // v0.5 optionally tells us the last meaningful source row, reducing
       // requests without losing the original physical row numbers.
@@ -753,7 +777,7 @@ class _BudowaAppState extends State<BudowaApp> {
         final result = await request({
           'action': 'read', 'book': selectedBook, 'tab': selectedTab,
           'start': startRow, 'limit': pageSize,
-          if (page == 0 && (apiVersion == '0.5' || apiVersion == '0.6' || apiVersion == '0.7')) 'includeMeta': true,
+          if (page == 0 && (apiVersion == '0.5' || apiVersion == '0.6' || apiVersion == '0.7' || apiVersion == '0.8')) 'includeMeta': true,
           if (page == 0) 'includePresentation': true,
         }, freshToken);
         if (page == 0) palette = SheetPresentation.fromResponse(result);
@@ -830,7 +854,7 @@ class _BudowaAppState extends State<BudowaApp> {
 
   Future<void> openAuditHistory() async {
     final signed = account;
-    if (role != 'owner' || signed == null || apiVersion != '0.7') return;
+    if (role != 'owner' || signed == null || (apiVersion != '0.7' && apiVersion != '0.8')) return;
     await navigation.push<void>(AuditHistoryScreen(loadPage: (selectedBook, cursor) async {
       if (account != signed || role != 'owner') {
         throw Exception('Потрібно увійти як власник.');
@@ -882,7 +906,7 @@ class _BudowaAppState extends State<BudowaApp> {
             )
           : Scaffold(
         appBar: AppBar(title: const Text('BUDOWA GROUP — TEST'), actions: [
-          if (loggedIn && role == 'owner' && apiVersion == '0.7')
+          if (loggedIn && role == 'owner' && (apiVersion == '0.7' || apiVersion == '0.8'))
             IconButton(onPressed: busy ? null : openAuditHistory,
               icon: const Icon(Icons.history), tooltip: 'Історія дій'),
           if (loggedIn) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Вийти')
@@ -948,7 +972,7 @@ class _BudowaAppState extends State<BudowaApp> {
                           setState(() {
                             book = v;
                             tab = v == 'hours' ? 'Робочі години' : 'Операції';
-                            rows = [];
+                            rows = []; sheetRowNumbers = [];
                           });
                           load();
                         },
@@ -969,7 +993,7 @@ class _BudowaAppState extends State<BudowaApp> {
                           DropdownMenuItem(value: t, child: Text(t))).toList(),
                         onChanged: busy ? null : (v) {
                           if (v == null || v == tab) return;
-                          setState(() { tab = v; rows = []; });
+                          setState(() { tab = v; rows = []; sheetRowNumbers = []; });
                           load();
                         },
                       ),
@@ -980,7 +1004,7 @@ class _BudowaAppState extends State<BudowaApp> {
                           icon: const Icon(Icons.refresh, size: 18),
                           label: const Text('Оновити'),
                         )),
-                        if (book == 'hours' || book == 'finance') ...[
+                        if (editableTab) ...[
                           const SizedBox(width: 8),
                           Expanded(child: OutlinedButton.icon(
                             onPressed: busy ? null : canWriteTest && editableTab

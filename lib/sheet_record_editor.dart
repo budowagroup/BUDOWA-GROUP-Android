@@ -75,16 +75,58 @@ int? sourceSheetRowForRecord(
   return sheetRowNumbers[index];
 }
 
+/// Normalize only valid decimal text and recognized grouping, never strip
+/// arbitrary letters from an invalid amount.
 String testNumber(String source) {
-  var s=source.replaceAll(RegExp(r'[^0-9,.\-]'),'');
-  if (s.contains('.') && s.contains(',')) {
-    s=s.lastIndexOf('.')>s.lastIndexOf(',')
-      ? s.replaceAll(',','')
-      : s.replaceAll('.','').replaceAll(',','.');
-  } else if (s.contains(',')) {
-    s=s.replaceAll(',','.');
+  var s = source.trim().replaceAll(RegExp('[\\u00a0\\u202f]'), ' ');
+  s = s.replaceFirst(RegExp(r'\s*zł$', caseSensitive: false), '').trim();
+  if (s.isEmpty) return s;
+  if (RegExp(r'^-?\d{1,3}( \d{3})+([.,]\d+)?$').hasMatch(s)) {
+    s = s.replaceAll(' ', '');
   }
-  return s;
+  if (RegExp(r'^-?\d{1,3}(,\d{3})+\.\d+$').hasMatch(s)) {
+    return s.replaceAll(',', '');
+  }
+  if (RegExp(r'^-?\d{1,3}(\.\d{3})+,\d+$').hasMatch(s)) {
+    return s.replaceAll('.', '').replaceAll(',', '.');
+  }
+  if (RegExp(r'^-?\d+([.,]\d+)?$').hasMatch(s)) {
+    return s.replaceAll(',', '.');
+  }
+  return 'INVALID_AMOUNT';
+}
+
+/// UI-only Polish currency formatting; never alter source values or errors.
+String displayZloty(String source) {
+  final number = double.tryParse(testNumber(source));
+  if (number == null || !number.isFinite || number.abs() >= 1e15) return source;
+  final parts = number.abs().toStringAsFixed(2).split('.');
+  final digits = parts[0];
+  final grouped = <String>[];
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) grouped.add(' ');
+    grouped.add(digits[i]);
+  }
+  return "${number < 0 ? '-' : ''}${grouped.join()},${parts[1]} zł";
+}
+
+/// Preserve a historical reference on UPDATE only. New records use current
+/// dropdown values; the server independently rejects changed invalid values.
+Map<int, List<String>> retainOriginalReferences(
+    String book, String tab, Map<int, List<String>> options, List<String>? original) {
+  if (original == null) return options;
+  final columns = book == 'hours' && tab == 'Робочі години' ? [1, 2]
+      : book == 'hours' && tab == 'Історія ставок' ? [0]
+      : book == 'finance' && tab == 'Операції' ? [2, 6, 7] : <int>[];
+  final result = Map<int, List<String>>.from(options);
+  for (final column in columns) {
+    if (column >= original.length || !result.containsKey(column)) continue;
+    final previous = original[column].trim();
+    if (previous.isNotEmpty && !result[column]!.contains(previous)) {
+      result[column] = [...result[column]!, previous];
+    }
+  }
+  return result;
 }
 String testInitial(TestField field,String raw) {
   final v=raw.trim();
@@ -199,6 +241,18 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
     }
     if (s.contains('MISSING_FORMULA_ROW')) {
       return 'Для нового запису не підготовлені розрахункові формули. Дані не змінено.';
+    }
+    if (s.contains('REQUEST_ID_CONFLICT')) {
+      return 'Запит уже використовувався з іншими даними. Закрийте форму, оновіть TEST-таблицю та перевірте запис.';
+    }
+    if (s.contains('ADMIN_PIN_REQUIRED')) {
+      return 'Сесія адміністратора завершена. Вийдіть і повторно увійдіть із PIN.';
+    }
+    if (s.contains('DASHBOARD_CAPACITY')) {
+      return 'Панель TEST має місце для 7 активних об’єктів. Спочатку розширте розрахунки в таблиці.';
+    }
+    if (s.contains('SHEET_FULL')) {
+      return 'Підготовлений діапазон TEST-таблиці заповнено. Зверніться до власника.';
     }
     if (s.contains('REQUEST_ALREADY_STARTED')) {
       return 'Попередній запит ще не завершився. Перевірте TEST-таблицю перед повтором.';

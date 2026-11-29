@@ -2,10 +2,10 @@
 
 Flutter Android application for **TEST copies** of two company Google Sheets: work hours/payroll and finance/purchasing. This repository is **not a production accounting app**.
 
-## Current access policy — 29 November 2026 (v0.7 prepared)
+## Current access policy — 29 November 2026 (v0.8 prepared)
 - Owner and up to three configured administrators may create/update TEST records only when `ENABLE_TEST_WRITES=true`; admins must first pass their individual PIN.
 - Audit history remains owner-only, with actor, role, timestamp, target row, before/after values and status. Neither calculated tabs nor original spreadsheets are editable.
-- New API v0.7 and Android 0.3.5+10 require staged deployment and real TEST acceptance. Keep writes disabled until all four accounts have passed the read-only gate. The previous deployed API v0.6 read-only diagnostic confirmed 9/9 tabs on 29 November; this is not proof of v0.7.
+- New API v0.8 and Android 0.3.6+11 require staged deployment and real TEST acceptance. Keep writes disabled until all four accounts have passed the read-only gate. The previous deployed API v0.6 read-only diagnostic confirmed 9/9 tabs on 29 November; this is not proof of v0.8.
 - Append the third administrator in private Script Properties and configure `ADMIN_PIN_SETUP_3`; do not put administrator emails or PINs in source code. Existing PIN hashes remain unchanged.
 
 ## Historical working status (audit 21 November 2026)

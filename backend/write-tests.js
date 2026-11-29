@@ -2,6 +2,7 @@
 const fs=require('node:fs');
 const vm=require('node:vm');
 const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
 const code=fs.readFileSync(__dirname+'/Code.gs','utf8');
 const files={};
 
@@ -106,6 +107,9 @@ const ctx={
   SpreadsheetApp:{openById:id=>workbooks[id],flush:()=>{},DataValidationCriteria:{VALUE_IN_LIST:'VALUE_IN_LIST'}},
   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},
   Utilities:{
+    DigestAlgorithm:{SHA_256:'sha256'},
+    computeDigest:(algorithm,value)=>crypto.createHash(algorithm).update(value).digest(),
+    base64EncodeWebSafe:bytes=>Buffer.from(bytes).toString('base64url'),
     parseDate:iso=>new Date(iso+'T00:00:00Z'),
     formatDate:date=>date.toISOString().slice(0,10),
   },
@@ -285,5 +289,30 @@ test('history pagination preserves all rows and old detail-less entries',()=>{
   assert.equal(second.nextBeforeRow,null);
   const seen=new Set([...first.events,...second.events].map(row=>row.requestId));
   assert.equal(seen.size,audit.getLastRow()-1);
+});
+test('a reused request ID must reject changed values, not silently report prior success',()=>{
+  error(()=>ctx.bgWrite_({...create,values:financeValues({'5':'Different retry'})},'owner@example.com','owner'),'REQUEST_ID_CONFLICT');
+  assert.equal(finance.cell(5,6).value,'Edited note');
+});
+test('existing historical work record may retain an inactive worker and project',()=>{
+  hours.cell(4,2).value='Inactive Employee';
+  hours.cell(4,3).value='Inactive project';
+  const expected={};
+  for(const col of [0,1,2,3,4,5,9,10,11,12,14]) expected[col]=String(hours.cell(4,col+1).value);
+  const result=ctx.bgWrite_({action:'update',book:'hours',tab:'Робочі години',rowNumber:4,
+    requestId:'historicalEdit00001',expected,values:hoursValues({'1':'Inactive Employee','2':'Inactive project','14':'Historical corrected'})},'admin@example.com','admin');
+  assert.equal(result.rowNumber,4);
+  assert.equal(hours.cell(4,15).value,'Historical corrected');
+});
+test('new entries cannot exceed the dropdown range even if physical sheet is larger',()=>{
+  const bounded=sheet('Bounded',10);
+  bounded.cell(4,1).value='Existing';
+  bounded.cell(5,1).value='Existing 2';
+  error(()=>ctx.bgFirstEmpty_(bounded,4,0,5),'SHEET_FULL');
+});
+test('an eighth active project cannot disappear from the seven-row dashboard',()=>{
+  for(let row=4;row<=10;row++) projects.cell(row,3).value='Так';
+  const target=ctx.bgTarget_({book:'hours',tab:'Обʼєкти'},true);
+  error(()=>ctx.bgValidateRefs_(target,{'0':'Eighth project','1':'','2':'Так','3':''},null),'DASHBOARD_CAPACITY');
 });
 console.log('Write integration tests passed: '+count);

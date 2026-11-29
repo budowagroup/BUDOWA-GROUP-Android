@@ -2,6 +2,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:budowa_group/sheet_record_editor.dart';
 
 void main() {
+  test('Polish and American amounts normalize without accepting garbage', () {
+    expect(testNumber('5,089.00'), '5089.00');
+    expect(testNumber('84\u00a0603,50 zł'), '84603.50');
+    expect(testNumber('101,94'), '101.94');
+    expect(double.tryParse(testNumber('abc123')), isNull);
+    expect(double.tryParse(testNumber('12 34')), isNull);
+    expect(displayZloty('5,089.00'), '5 089,00 zł');
+    expect(displayZloty('101.94'), '101,94 zł');
+    expect(displayZloty('-1234.5'), '-1 234,50 zł');
+    expect(displayZloty('#REF!'), '#REF!');
+  });
+
+  test('historical dropdown retains only its own original reference', () {
+    final options = retainOriginalReferences('hours', 'Робочі години',
+      {1: ['Active'], 2: ['Current'], 10: ['ЛИСТОПАД 2026']},
+      ['29.11.2026', 'Archived worker', 'Archived project', '08:00', '16:00',
+        '', '', '', '', '', 'Old month']);
+    expect(options[1], ['Active', 'Archived worker']);
+    expect(options[2], ['Current', 'Archived project']);
+    expect(options[10], ['ЛИСТОПАД 2026']);
+  });
+
   test('expected values use the actual editable column numbers', () {
     final fields = testFields('finance', 'Операції');
     final source = <String>[

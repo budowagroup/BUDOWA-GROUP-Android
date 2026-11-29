@@ -1,3 +1,9 @@
+/// Only the two known TEST workbooks can authorize writes.
+const expectedTestBooks = <String, String>{
+  'hours': '1pY6rcSlodNlXFRcu_UYqFnc9DB9zuIFFsoChX1Zmb_Y',
+  'finance': '1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk',
+};
+
 /// Server health contract for the BUDOWA GROUP Android TEST client.
 /// Older API v0.4 responses default to read-only.
 class ApiHealthStatus {
@@ -20,13 +26,14 @@ class ApiHealthStatus {
     }
 
     final capabilities = response['capabilities'];
-    final versionSupportsOwner = role == 'owner' &&
-        const ['0.5', '0.6', '0.7'].contains(response['version']);
-    final versionSupportsAdmin = role == 'admin' &&
-        response['version'] == '0.7' &&
-        response['adminPinVerified'] == true &&
-        response['adminPinRequired'] == false;
-    final canWrite = (versionSupportsOwner || versionSupportsAdmin) &&
+    final books = response['testBooks'];
+    final verifiedBooks = books is Map &&
+        expectedTestBooks.entries.every((entry) => books[entry.key] == entry.value);
+    final isCurrentVersion = response['version'] == '0.8';
+    final authorizedRole = role == 'owner' ||
+        (role == 'admin' && response['adminPinVerified'] == true &&
+         response['adminPinRequired'] == false);
+    final canWrite = isCurrentVersion && verifiedBooks && authorizedRole &&
         response['dataSource'] == 'BG TEST Android API' &&
         capabilities is Map &&
         capabilities['write'] == true &&
@@ -40,7 +47,8 @@ class ApiHealthStatus {
         : 'невідома';
 
     // A legacy API may not report its source. Never guess the workbook.
-    final dataSource = response['dataSource'] == 'BG TEST Android API'
+    final dataSource = response['dataSource'] == 'BG TEST Android API' &&
+        (!isCurrentVersion || verifiedBooks)
         ? 'BG TEST Android API'
         : 'не підтверджено';
 

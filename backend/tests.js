@@ -137,7 +137,7 @@ test('read-only deployment flag rejects both create and update',()=>{
 test('owner write flag defaults off',()=>{
   const r=call({idToken:'owner',action:'health'});
   assert.equal(r.ok,true);assert.equal(r.capabilities.write,false);
-  assert.equal(r.version,'0.7');
+  assert.equal(r.version,'0.8');
   assert.equal(r.dataSource,'BG TEST Android API');
 });
 test('owner write rejected when off',()=>{
@@ -195,5 +195,10 @@ test('owner can enable write',()=>{
 });
 test('outsider denied',()=>{
   assert.equal(call({idToken:'stranger',action:'health'}).error,'FORBIDDEN');
+});
+test('health identifies both fixed TEST workbook IDs',()=>{
+  const r=call({idToken:'owner',action:'health'});
+  assert.equal(r.testBooks?.hours,'1pY6rcSlodNlXFRcu_UYqFnc9DB9zuIFFsoChX1Zmb_Y');
+  assert.equal(r.testBooks?.finance,'1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk');
 });
 console.log('Backend tests passed: '+count);

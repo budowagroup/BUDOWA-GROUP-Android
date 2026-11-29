@@ -90,7 +90,7 @@ test('correct personal PIN grants short-lived session',()=>{
   assert.equal(health.ok,true);
   assert.equal(health.adminPinVerified,true);
   assert.equal(health.capabilities.write,false);
-  assert.equal(health.version,'0.7');
+  assert.equal(health.version,'0.8');
 });
 test('one admin session never authenticates another',()=>{
   assert.equal(call({idToken:'second',action:'read',adminSession:session}).error,'ADMIN_PIN_REQUIRED');
