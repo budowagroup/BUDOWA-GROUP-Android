@@ -1,8 +1,8 @@
-name: Android debug APK
+name: Android production APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, fix/finance-dropdowns-test]
+    branches: [release/production]
     paths:
       - 'lib/**'
       - 'test/**'
@@ -64,7 +64,7 @@ jobs:
       - name: Validate required OAuth and Apps Script configuration
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
-          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzaFC84LFWVqNcqOaRU5YoyfL9NNBySeVLXW9gtX6APKNHD9EOU4oLm60Qs9AqceAU/exec"
         shell: bash
         run: |
           echo "## BUDOWA GROUP — configuration check" >> "$GITHUB_STEP_SUMMARY"
@@ -77,10 +77,10 @@ jobs:
             invalid=1
           fi
           if [[ -z "$APPS_SCRIPT_URL" ]]; then
-            echo "::error::Missing APPS_SCRIPT_URL GitHub Actions secret"
+            echo "::error::Missing production APPS_SCRIPT_URL"
             invalid=1
           elif [[ "$APPS_SCRIPT_URL" != https://script.google.com/macros/s/*/exec ]]; then
-            echo "::error::Invalid APPS_SCRIPT_URL format"
+            echo "::error::Invalid production APPS_SCRIPT_URL format"
             invalid=1
           fi
           if (( invalid )); then
@@ -88,10 +88,10 @@ jobs:
             exit 1
           fi
           echo "✅ Required configuration is present and correctly formatted (runtime functionality still requires testing)." >> "$GITHUB_STEP_SUMMARY"
-      - name: Build test-only debug APK
+      - name: Build production debug APK
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
-          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzaFC84LFWVqNcqOaRU5YoyfL9NNBySeVLXW9gtX6APKNHD9EOU4oLm60Qs9AqceAU/exec"
         run: |
           flutter build apk --debug \
             --dart-define="GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID" \
@@ -116,7 +116,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: budowa-group-test-debug-apk
+          name: budowa-group-production-apk
           path: |
             build/app/outputs/flutter-apk/app-debug.apk
             build/app/outputs/flutter-apk/app-debug.apk.sha256
