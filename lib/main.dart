@@ -8,6 +8,7 @@ import 'sheet_record_editor.dart';
 import 'edit_reference_data.dart';
 import 'sheet_presentation.dart';
 import 'work_hours_sort.dart';
+import 'operations_sort.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -389,7 +390,7 @@ class _BudowaAppState extends State<BudowaApp> {
   }
 
   Widget operationsView() {
-    final ordered = newestFirst(rows, 1).where(hasVisibleValues).toList();
+    final ordered = groupOperations(rows, OperationsSort.date).single.records;
     return ListView.builder(
       key: const ValueKey('operations-newest-first'),
       itemCount: ordered.length,
