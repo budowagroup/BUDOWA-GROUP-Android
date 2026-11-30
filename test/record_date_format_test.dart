@@ -45,7 +45,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home: SheetRecordEditor(
-      book: 'finance', tab: 'Операції', onSave: (_, _) async {},
+      book: 'finance', tab: 'Операції', onSave: (_, __) async {},
     )));
     final date = find.byType(TextFormField).first;
     await tester.enterText(date, '05.11.2026');
