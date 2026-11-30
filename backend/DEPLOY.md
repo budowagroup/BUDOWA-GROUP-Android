@@ -1,4 +1,4 @@
-# Production rollout — API 1.0 / Android 1.0.0+19
+# Production rollout — API 1.0 / Android production
 
 This is the production branch. The existing TEST deployment stays at its own immutable version and /exec URL.
 
@@ -9,6 +9,6 @@ This is the production branch. The existing TEST deployment stays at its own imm
 - Keep ENABLE_LIVE_WRITES absent/false until the backend regression tests and read-only original workbook diagnostic pass. Production data is not a test fixture: never create fake records in originals.
 - Daily backups of both original workbooks for 30.11.2026 were verified. Original schema and formula boundaries were checked; no TEST records are migrated.
 - Set ENABLE_LIVE_WRITES=true only on approval. If needed, set it to false to stop all production writes immediately without changing TEST.
-- Build Android 1.0.0+19 against the exact new /exec URL using the existing stable Android signing certificate. Keep TEST build configuration independent.
+- Build the calendar-versioned Android APK against the exact new /exec URL using the existing stable Android signing certificate. Keep TEST build configuration independent.
 - On the installed production APK verify sign-in (owner and all three administrators), all nine tabs, staged hours, sorting/filters, editing rights and audit, with only genuine business records. No artificial entries or changes to formula cells.
 - Keep backups, existing formulas, calculated report tabs and Drive permissions unchanged.

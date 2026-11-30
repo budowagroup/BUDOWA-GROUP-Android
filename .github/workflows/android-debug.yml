@@ -7,15 +7,25 @@ on:
       - 'lib/**'
       - 'test/**'
       - 'pubspec.yaml'
+      - 'scripts/android_version.py'
+      - 'scripts/test_android_version.py'
       - 'assets/images/**'
       - '.github/workflows/android-debug.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Test calendar version numbering
+        run: python3 -m unittest discover -s scripts -p 'test_android_version.py'
+      - name: Allocate Warsaw-date APK version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/android_version.py
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -90,14 +100,21 @@ jobs:
           echo "✅ Required configuration is present and correctly formatted (runtime functionality still requires testing)." >> "$GITHUB_STEP_SUMMARY"
       - name: Build production debug APK
         env:
+          APK_VERSION: ${{ steps.version.outputs.version_name }}
+          APK_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzaFC84LFWVqNcqOaRU5YoyfL9NNBySeVLXW9gtX6APKNHD9EOU4oLm60Qs9AqceAU/exec"
         run: |
           flutter build apk --debug \
+            --build-name="$APK_VERSION" \
+            --build-number="$APK_VERSION_CODE" \
             --dart-define="GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID" \
             --dart-define="APPS_SCRIPT_URL=$APPS_SCRIPT_URL"
-      - name: Inspect APK and extract signing SHA-1
+      - name: Inspect APK version and verify integrity
         shell: bash
+        env:
+          APK_VERSION: ${{ steps.version.outputs.version_name }}
+          APK_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           APK=build/app/outputs/flutter-apk/app-debug.apk
           test -s "$APK"
@@ -108,7 +125,15 @@ jobs:
           unzip -Z1 "$APK" | grep -Fxq 'assets/flutter_assets/AssetManifest.bin'
           unzip -Z1 "$APK" | grep -Fxq 'assets/flutter_assets/assets/images/background.webp'
           unzip -Z1 "$APK" | grep -Fxq 'assets/flutter_assets/assets/images/splash_screen.webp'
-          sha256sum "$APK" > build/app/outputs/flutter-apk/app-debug.apk.sha256
+          AAPT="$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -x "$AAPT"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          grep -Fq "versionName='$APK_VERSION'" <<< "$BADGING"
+          grep -Fq "versionCode='$APK_VERSION_CODE'" <<< "$BADGING"
+          mkdir -p versioned-apk
+          cp "$APK" "versioned-apk/BUDOWA-GROUP-$APK_VERSION.apk"
+          (cd versioned-apk && sha256sum "BUDOWA-GROUP-$APK_VERSION.apk" > "BUDOWA-GROUP-$APK_VERSION.apk.sha256")
+          echo "Verified Android version: $APK_VERSION (versionCode $APK_VERSION_CODE)" >> "$GITHUB_STEP_SUMMARY"
           echo "APK archive integrity and bundled Flutter images verified." >> "$GITHUB_STEP_SUMMARY"
           echo "### APK compilation succeeded (runtime login not verified)" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK size: $(du -h "$APK" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
@@ -116,10 +141,8 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: budowa-group-production-apk
-          path: |
-            build/app/outputs/flutter-apk/app-debug.apk
-            build/app/outputs/flutter-apk/app-debug.apk.sha256
+          name: budowa-group-production-apk-${{ steps.version.outputs.version_name }}
+          path: versioned-apk/
           if-no-files-found: error
       - name: Report failure
         if: failure()

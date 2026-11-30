@@ -1,4 +1,4 @@
-# BUDOWA GROUP — Android production 1.0.0+19
+# BUDOWA GROUP — Android production
 
 Production edition for the original work-hours/payroll and finance/purchasing Google Sheets. The existing TEST branch and deployment remain separate.
 
@@ -10,3 +10,14 @@ Production edition for the original work-hours/payroll and finance/purchasing Go
 - See [production rollout and recovery](backend/DEPLOY.md). A successful build is not proof of mobile sign-in or a real production write.
 
 The Android build uses the same stable signing certificate and OAuth client as TEST; the production URL is independent. The main and TEST branches are not overwritten.
+
+## APK versioning
+
+Production CI uses calendar versions `YY.MM.DD.N` based on the workflow
+creation day in Europe/Warsaw. The first numbered build of a day is 1;
+each new production workflow run on that day increments N, including
+failed attempts. A retry of the same workflow run retains its assigned
+version; a new workflow run is a new build. At local midnight N resets.
+The Android versionCode is independent and strictly grows with GitHub
+Actions run number, preserving in-place updates. CI verifies both
+values in the built Android manifest and names the APK accordingly.

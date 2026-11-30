@@ -1,7 +1,8 @@
 name: budowa_group
 description: BUDOWA GROUP Android production employee-hours and finance app
 publish_to: none
-version: 1.0.0+19
+# Local fallback; production CI supplies the complete YY.MM.DD.N Android version.
+version: 26.11.30+1085
 environment:
   sdk: '>=3.4.0 <4.0.0'
 dependencies:
