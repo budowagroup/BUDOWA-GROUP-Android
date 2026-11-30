@@ -55,6 +55,7 @@ class _BudowaAppState extends State<BudowaApp> {
   String book = 'hours';
   String tab = 'Робочі години';
   WorkHoursSort workHoursSort = WorkHoursSort.date;
+  String? workHoursFilterKey;
   OperationsSort operationsSort = OperationsSort.date;
   List<List<String>> rows = [];
   List<int> sheetRowNumbers = [];
@@ -408,6 +409,7 @@ class _BudowaAppState extends State<BudowaApp> {
   Widget workHoursView() => WorkHoursGroupedList(
     rows: rows,
     mode: workHoursSort,
+    selectedKey: workHoursFilterKey,
     recordBuilder: (record, index) => dataCard(record, index,
       showWorkDate: workHoursSort != WorkHoursSort.date),
   );
@@ -744,7 +746,14 @@ class _BudowaAppState extends State<BudowaApp> {
           'потрібне збільшення ліміту.');
       }
       if (mounted && account == currentAccount && book == selectedBook && tab == selectedTab) {
-        setState(() { token = freshToken; rows = parsed; sheetRowNumbers = rowNumbers; presentation = palette; });
+        setState(() {
+          token = freshToken; rows = parsed; sheetRowNumbers = rowNumbers; presentation = palette;
+          if (selectedBook == 'hours' && selectedTab == 'Робочі години' &&
+              workHoursFilterKey != null &&
+              !workHoursFilterKeys(parsed, workHoursSort).contains(workHoursFilterKey)) {
+            workHoursFilterKey = null;
+          }
+        });
       }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
@@ -806,6 +815,7 @@ class _BudowaAppState extends State<BudowaApp> {
       rows = []; sheetRowNumbers = [];
       canWriteTest = false; error = null;
       workHoursSort = WorkHoursSort.date;
+      workHoursFilterKey = null;
       operationsSort = OperationsSort.date;
     });
     await google.signOut();
@@ -902,6 +912,7 @@ class _BudowaAppState extends State<BudowaApp> {
                             book = v;
                             tab = v == 'hours' ? 'Робочі години' : 'Операції';
                             rows = []; sheetRowNumbers = [];
+                            workHoursFilterKey = null;
                           });
                           load();
                         },
@@ -922,7 +933,10 @@ class _BudowaAppState extends State<BudowaApp> {
                           DropdownMenuItem(value: t, child: Text(t))).toList(),
                         onChanged: busy ? null : (v) {
                           if (v == null || v == tab) return;
-                          setState(() { tab = v; rows = []; sheetRowNumbers = []; });
+                          setState(() {
+                            tab = v; rows = []; sheetRowNumbers = [];
+                            workHoursFilterKey = null;
+                          });
                           load();
                         },
                       ),
@@ -930,8 +944,22 @@ class _BudowaAppState extends State<BudowaApp> {
                       if (book == 'hours' && tab == 'Робочі години') ...[
                         WorkHoursSortSelector(
                           value: workHoursSort,
-                          onChanged: busy ? null : (mode) =>
-                            setState(() => workHoursSort = mode),
+                          onChanged: busy ? null : (mode) {
+                            if (mode != workHoursSort) {
+                              setState(() {
+                                workHoursSort = mode;
+                                workHoursFilterKey = null;
+                              });
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        WorkHoursFilterSelector(
+                          rows: rows,
+                          mode: workHoursSort,
+                          selectedKey: workHoursFilterKey,
+                          onChanged: busy ? null : (key) =>
+                            setState(() => workHoursFilterKey = key),
                         ),
                         const SizedBox(height: 8),
                       ],

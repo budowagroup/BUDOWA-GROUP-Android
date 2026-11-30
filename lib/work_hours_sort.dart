@@ -9,6 +9,16 @@ extension WorkHoursSortLabel on WorkHoursSort {
     WorkHoursSort.worker => 'За працівником',
     WorkHoursSort.project => 'За об’єктом',
   };
+  String get filterLabel => switch (this) {
+    WorkHoursSort.date => 'Дата',
+    WorkHoursSort.worker => 'Працівник',
+    WorkHoursSort.project => 'Об’єкт',
+  };
+  String get allLabel => switch (this) {
+    WorkHoursSort.date => 'Усі дати',
+    WorkHoursSort.worker => 'Усі працівники',
+    WorkHoursSort.project => 'Усі об’єкти',
+  };
   IconData get icon => switch (this) {
     WorkHoursSort.date => Icons.calendar_today,
     WorkHoursSort.worker => Icons.person_outline,
@@ -53,6 +63,27 @@ int _compareDates(String a, String b) {
   return a.compareTo(b);
 }
 
+String _groupKey(List<String> row, WorkHoursSort mode) => switch (mode) {
+  WorkHoursSort.date => displayRecordDate(_cell(row, 0)),
+  WorkHoursSort.worker => _cell(row, 1),
+  WorkHoursSort.project => _cell(row, 2),
+};
+
+int _compareGroupKeys(String a, String b, WorkHoursSort mode) {
+  if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
+  return mode == WorkHoursSort.date ? _compareDates(a, b) : compareSortNames(a, b);
+}
+
+/// Only distinct values that occur in actual nonempty work-hours records.
+List<String> workHoursFilterKeys(List<List<String>> rows, WorkHoursSort mode) {
+  final keys = <String>{
+    for (final row in rows)
+      if (row.any((v) => v.trim().isNotEmpty)) _groupKey(row, mode),
+  }.toList();
+  keys.sort((a, b) => _compareGroupKeys(a, b, mode));
+  return keys;
+}
+
 /// Sort the view only. Group contents retain the original row objects so the
 /// physical spreadsheet-row mapping used by UPDATE never changes.
 List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode, {String? selectedKey}) {
@@ -63,14 +94,16 @@ List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode,
   }
   for (final row in rows.reversed) {
     if (!row.any((v) => v.trim().isNotEmpty)) continue;
-    final key = switch (mode) {
-      WorkHoursSort.date => displayRecordDate(_cell(row, 0)),
-      WorkHoursSort.worker => _cell(row, 1),
-      WorkHoursSort.project => _cell(row, 2),
-    };
+    final key = _groupKey(row, mode);
     grouped.putIfAbsent(key, () => <List<String>>[]).add(row);
   }
-  for (final records in grouped.values) {
+  // Null means all; a missing field has an empty-string key. If refresh
+  // removes the selected value, fall back to all instead of hiding records.
+  final keys = selectedKey != null && grouped.containsKey(selectedKey)
+      ? <String>[selectedKey]
+      : (grouped.keys.toList()..sort((a, b) => _compareGroupKeys(a, b, mode)));
+  for (final key in keys) {
+    final records = grouped[key]!;
     records.sort((a, b) {
       if (mode != WorkHoursSort.date) {
         final byDate = _compareDates(_cell(a, 0), _cell(b, 0));
@@ -85,10 +118,6 @@ List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode,
       return sourceOrder[b]!.compareTo(sourceOrder[a]!);
     });
   }
-  final keys = grouped.keys.toList()..sort((a, b) {
-    if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
-    return mode == WorkHoursSort.date ? _compareDates(a, b) : compareSortNames(a, b);
-  });
   return [
     for (final key in keys)
       WorkHoursGroup(key.isEmpty ? mode.missingLabel : key, grouped[key]!)
@@ -121,21 +150,66 @@ class WorkHoursSortSelector extends StatelessWidget {
   );
 }
 
+/// The second dropdown shares the grouping keys, so each displayed choice
+/// selects exactly the related records (including historical/missing values).
+class WorkHoursFilterSelector extends StatelessWidget {
+  final List<List<String>> rows;
+  final WorkHoursSort mode;
+  final String? selectedKey;
+  final ValueChanged<String?>? onChanged;
+  const WorkHoursFilterSelector({super.key, required this.rows, required this.mode,
+    this.selectedKey, this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = workHoursFilterKeys(rows, mode);
+    final effective = keys.contains(selectedKey) ? selectedKey : null;
+    const all = 'all';
+    String encoded(String key) => 'key:$key';
+    final value = effective == null ? all : encoded(effective);
+    return DropdownButtonFormField<String>(
+      // initialValue belongs to FormField state; replace the state if the
+      // upstream mode/selection changes or a selected value vanishes.
+      key: ValueKey((mode, value)),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: mode.filterLabel,
+        border: const OutlineInputBorder(),
+        filled: true,
+        fillColor: Colors.white,
+        isDense: true,
+      ),
+      items: [
+        DropdownMenuItem(value: all, child: Text(mode.allLabel)),
+        for (final key in keys)
+          DropdownMenuItem(value: encoded(key), child: Text(
+            key.isEmpty ? mode.missingLabel : key,
+            maxLines: 1, overflow: TextOverflow.ellipsis)),
+      ],
+      onChanged: onChanged == null || keys.isEmpty ? null : (choice) {
+        if (choice != null) onChanged!(choice == all ? null : choice.substring(4));
+      },
+    );
+  }
+}
+
 /// Flatten headers and records, so large worker/project groups remain lazy.
 class WorkHoursGroupedList extends StatelessWidget {
   final List<List<String>> rows;
   final WorkHoursSort mode;
+  final String? selectedKey;
   final Widget Function(List<String>, int) recordBuilder;
   const WorkHoursGroupedList({super.key, required this.rows, required this.mode,
-    required this.recordBuilder});
+    this.selectedKey, required this.recordBuilder});
 
   @override
   Widget build(BuildContext context) {
     final entries = <Object>[
-      for (final group in groupWorkHours(rows, mode)) ...[group, ...group.records]
+      for (final group in groupWorkHours(rows, mode, selectedKey: selectedKey)) ...[group, ...group.records]
     ];
     return ListView.builder(
-      key: ValueKey('work-hours-${mode.name}'),
+      key: ValueKey(('work-hours', mode, selectedKey)),
       itemCount: entries.length,
       itemBuilder: (context, index) {
         final item = entries[index];
