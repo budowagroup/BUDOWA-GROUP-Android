@@ -1,5 +1,6 @@
 import 'package:budowa_group/sheet_record_editor.dart';
 import 'package:budowa_group/work_hours_sort.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -44,5 +45,46 @@ void main() {
       expect(sourceSheetRowForRecord(source, [4, 7, 12, 20, 23, 24, 25], d), 20);
       expect(source, [a, b, c, d, e, missing, empty]);
     }
+  });
+
+  testWidgets('dropdown changes the visible grouping without losing records', (tester) async {
+    tester.view.physicalSize = const Size(1000, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var selected = WorkHoursSort.date;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(builder: (context, setState) => Column(
+          children: [
+            WorkHoursSortSelector(value: selected,
+              onChanged: (mode) => setState(() => selected = mode)),
+            Expanded(child: WorkHoursGroupedList(
+              rows: source, mode: selected,
+              recordBuilder: (row, index) => Text('record: ${row.join("|")}'),
+            )),
+          ],
+        )),
+      ),
+    ));
+    final dropdown = find.byType(DropdownButtonFormField<WorkHoursSort>);
+    expect(find.text('11.11.2026'), findsOneWidget);
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('За працівником').last);
+    await tester.pumpAndSettle();
+    expect(selected, WorkHoursSort.worker);
+    expect(find.text('Андрій'), findsOneWidget);
+    expect(find.text('11.11.2026'), findsNothing);
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('За об’єктом').last);
+    await tester.pumpAndSettle();
+    expect(selected, WorkHoursSort.project);
+    expect(find.text('Łomianki'), findsOneWidget);
+    for (final row in [a, b, c, d, e, missing]) {
+      expect(find.text('record: ${row.join("|")}'), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
   });
 }

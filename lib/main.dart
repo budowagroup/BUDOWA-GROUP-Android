@@ -7,6 +7,7 @@ import 'hours_entry_form.dart';
 import 'sheet_record_editor.dart';
 import 'edit_reference_data.dart';
 import 'sheet_presentation.dart';
+import 'work_hours_sort.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -52,6 +53,7 @@ class _BudowaAppState extends State<BudowaApp> {
   }
   String book = 'hours';
   String tab = 'Робочі години';
+  WorkHoursSort workHoursSort = WorkHoursSort.date;
   List<List<String>> rows = [];
   List<int> sheetRowNumbers = [];
   bool canWriteTest = false;
@@ -255,24 +257,7 @@ class _BudowaAppState extends State<BudowaApp> {
 
   Color siteColor(String name) => presentation.objectColor(name);
 
-  // Ukrainian alphabet order (Unicode code-point order puts І before А).
-  int compareNames(String a, String b) {
-    const alphabet = 'abcdefghijklmnopqrstuvwxyzабвгґдеєжзиіїйклмнопрстуфхцчшщьюя';
-    final left = a.trim().toLowerCase().runes.toList();
-    final right = b.trim().toLowerCase().runes.toList();
-    int rank(int c) {
-      final char = String.fromCharCode(c);
-      final i = alphabet.indexOf(char);
-      return i >= 0 ? i : 1000 + c;
-    }
-    for (var i=0; i<left.length && i<right.length; i++) {
-      final diff = rank(left[i]).compareTo(rank(right[i]));
-      if (diff != 0) return diff;
-    }
-    return left.length.compareTo(right.length);
-  }
-
-  Widget dataCard(List<String> record, int index) {
+  Widget dataCard(List<String> record, int index, {bool showWorkDate = false}) {
     final isHours = book == 'hours';
     final titleColumn = isHours
         ? (tab == 'Робочі години' ? 1 : 0)
@@ -305,6 +290,8 @@ class _BudowaAppState extends State<BudowaApp> {
             Text(heading, style: const TextStyle(
               fontSize: 16, fontWeight: FontWeight.w700,
               color: Color(0xFF17365B))),
+          if (isWork && showWorkDate && cell(record,0).isNotEmpty)
+            infoLine('Дата', displayRecordDate(cell(record,0))),
           if (isWork && cell(record,2).isNotEmpty)
             Padding(padding: const EdgeInsets.only(top: 3),
               child: Text(cell(record,2), style: const TextStyle(
@@ -419,48 +406,12 @@ class _BudowaAppState extends State<BudowaApp> {
     );
   }
 
-  Widget workHoursView() {
-    final grouped = <String, List<List<String>>>{};
-    for (final record in rows.reversed) {
-      if (!hasVisibleValues(record)) continue;
-      final date = cell(record,0).isEmpty ? 'Без дати' : displayRecordDate(cell(record,0));
-      grouped.putIfAbsent(date, () => <List<String>>[]).add(record);
-    }
-    for (final records in grouped.values) {
-      records.sort((a,b) {
-        final byName = compareNames(cell(a,1),cell(b,1));
-        if (byName != 0) return byName;
-        return cell(a,3).compareTo(cell(b,3));
-      });
-    }
-    final dates = grouped.keys.toList()..sort((a,b) {
-      final da = parseRecordDate(a); final db = parseRecordDate(b);
-      if (da!=null && db!=null) return db.compareTo(da);
-      if (da!=null) return -1;
-      if (db!=null) return 1;
-      return a.compareTo(b);
-    });
-    return ListView.builder(
-      key: const ValueKey('work-hours-by-date'),
-      itemCount: dates.length,
-      itemBuilder: (context,i) {
-        final date = dates[i]; final records = grouped[date]!;
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(padding: const EdgeInsets.fromLTRB(4,12,4,8),
-            child: Row(children: [
-              const Icon(Icons.calendar_today, size: 17,
-                color: Color(0xFF17365B)),
-              const SizedBox(width: 7),
-              Expanded(child: Text(date, style: const TextStyle(
-                fontSize: 17, fontWeight: FontWeight.bold,
-                color: Color(0xFF17365B)))),
-              Text('${records.length} записів'),
-            ])),
-          for (var j=0;j<records.length;j++) dataCard(records[j],j),
-        ]);
-      },
-    );
-  }
+  Widget workHoursView() => WorkHoursGroupedList(
+    rows: rows,
+    mode: workHoursSort,
+    recordBuilder: (record, index) => dataCard(record, index,
+      showWorkDate: workHoursSort != WorkHoursSort.date),
+  );
 
   Widget calculationByMonthView() {
     const months = ['Серпень 2026','Вересень 2026','Жовтень 2026',
@@ -855,6 +806,7 @@ class _BudowaAppState extends State<BudowaApp> {
       apiVersion = null; apiDataSource = null;
       rows = []; sheetRowNumbers = [];
       canWriteTest = false; error = null;
+      workHoursSort = WorkHoursSort.date;
     });
     await google.signOut();
   }
@@ -975,6 +927,14 @@ class _BudowaAppState extends State<BudowaApp> {
                         },
                       ),
                       const SizedBox(height: 8),
+                      if (book == 'hours' && tab == 'Робочі години') ...[
+                        WorkHoursSortSelector(
+                          value: workHoursSort,
+                          onChanged: busy ? null : (mode) =>
+                            setState(() => workHoursSort = mode),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       Row(children: [
                         Expanded(child: OutlinedButton.icon(
                           onPressed: busy ? null : load,
