@@ -128,13 +128,37 @@ Map<int, List<String>> retainOriginalReferences(
   }
   return result;
 }
+/// Parse only real calendar dates, accepting the sheet and API date formats.
+DateTime? parseRecordDate(String raw) {
+  final value = raw.trim();
+  final dotted = RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$').firstMatch(value);
+  final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
+  if (dotted == null && iso == null) return null;
+  final year = int.parse(dotted != null ? dotted[3]! : iso![1]!);
+  final month = int.parse(dotted != null ? dotted[2]! : iso![2]!);
+  final day = int.parse(dotted != null ? dotted[1]! : iso![3]!);
+  final date = DateTime(year, month, day);
+  return date.year == year && date.month == month && date.day == day ? date : null;
+}
+
+String formatRecordDate(DateTime date) =>
+    '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year.toString().padLeft(4, '0')}';
+
+String displayRecordDate(String raw) {
+  final date = parseRecordDate(raw);
+  return date == null ? raw : formatRecordDate(date);
+}
+
+String recordDateForApi(String raw) {
+  final date = parseRecordDate(raw);
+  if (date == null) return raw; // validation runs before submission
+  return '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+}
+
 String testInitial(TestField field,String raw) {
   final v=raw.trim();
   if (field.kind=='number'||field.kind=='positive') return testNumber(v);
-  if (field.kind=='date') {
-    final m=RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$').firstMatch(v);
-    if(m!=null) return '${m[3]}-${m[2]!.padLeft(2,'0')}-${m[1]!.padLeft(2,'0')}';
-  }
+  if (field.kind=='date') return displayRecordDate(v);
   return v;
 }
 
@@ -189,12 +213,11 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
       if(n==null||!n.isFinite||n<0||(f.kind=='positive'&&n==0))return 'Некоректна сума';
     }
     if(f.kind=='date'){
-      final match=RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(s);
-      final d=DateTime.tryParse(s);
+      final match=RegExp(r'^\d{2}\.\d{2}\.\d{4}$').hasMatch(s);
+      final d=parseRecordDate(s);
       if(!match||d==null||d.year<2020||d.year>2100||
-        (widget.book=='hours' && d.isBefore(DateTime(2026,8,17)))||
-        '${d.year}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}'!=s)
-        return 'Дата РРРР-ММ-ДД';
+        (widget.book=='hours' && d.isBefore(DateTime(2026,8,17))))
+        return 'Дата ДД.ММ.РРРР';
     }
     if(f.kind=='time'&&!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(s))
       return 'Час ГГ:ХХ';
@@ -214,11 +237,15 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
 
   Future<void> pick(TestField f)async{
     if(f.kind=='date'){
+      final first=widget.book=='hours'?DateTime(2026,8,17):DateTime(2020);
+      final last=DateTime(2100,12,31);
+      var initial=parseRecordDate(controllers[f.column]!.text)??DateTime.now();
+      if(initial.isBefore(first)) initial=first;
+      if(initial.isAfter(last)) initial=last;
       final chosen=await showDatePicker(context:context,
-        initialDate:DateTime.tryParse(controllers[f.column]!.text)??DateTime.now(),
-        firstDate:widget.book=='hours'?DateTime(2026,8,17):DateTime(2020),lastDate:DateTime(2100));
-      if(chosen!=null)controllers[f.column]!.text=
-        '${chosen.year}-${chosen.month.toString().padLeft(2,'0')}-${chosen.day.toString().padLeft(2,'0')}';
+        initialDate:initial,firstDate:first,lastDate:last,
+        initialEntryMode:DatePickerEntryMode.calendarOnly);
+      if(chosen!=null&&mounted)controllers[f.column]!.text=formatRecordDate(chosen);
     } else {
       final p=controllers[f.column]!.text.split(':');
       final h=int.tryParse(p.first);
@@ -294,6 +321,7 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
       for(final f in fields) '${f.column}':
         f.kind=='number'||f.kind=='positive'
           ? testNumber(controllers[f.column]!.text.trim())
+          : f.kind=='date' ? recordDateForApi(controllers[f.column]!.text.trim())
           : controllers[f.column]!.text.trim()
     };
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
@@ -384,6 +412,7 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
               keyboardType:f.kind=='number'||f.kind=='positive'
                 ?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,
               decoration:InputDecoration(labelText:f.name,border:const OutlineInputBorder(),
+                hintText:f.kind=='date'?'ДД.ММ.РРРР':null,
                 helperText:f.column==5&&widget.tab=='Робочі години'
                   ?'Перерва в годинах (0,5 = 30 хв)':null,
                 suffixIcon:f.kind=='date'||f.kind=='time'

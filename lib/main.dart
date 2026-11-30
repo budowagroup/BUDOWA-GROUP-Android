@@ -312,7 +312,7 @@ class _BudowaAppState extends State<BudowaApp> {
           if (isWork && (cell(record,3).isNotEmpty || cell(record,4).isNotEmpty))
             infoLine('Час роботи', '${cell(record,3)} – ${cell(record,4)}'),
           if (isOperation && cell(record,1).isNotEmpty)
-            infoLine('Дата', cell(record,1)),
+            infoLine('Дата', displayRecordDate(cell(record,1))),
           if (isOperation && cell(record,4).isNotEmpty)
             infoLine('Тип', cell(record,4)),
           if (isOperation && cell(record,3).isNotEmpty)
@@ -351,7 +351,9 @@ class _BudowaAppState extends State<BudowaApp> {
               ] else
                 infoLine(columnLabel(i),
                   !isHours && tab == 'Закупівельники' && i >= 1
-                    ? displayZloty(cell(record,i)) : cell(record,i)),
+                    ? displayZloty(cell(record,i))
+                    : isHours && tab == 'Історія ставок' && i == 1
+                      ? displayRecordDate(cell(record,i)) : cell(record,i)),
         ]),
       ),
     );
@@ -384,25 +386,11 @@ class _BudowaAppState extends State<BudowaApp> {
     ]);
   }
 
-  DateTime? recordDate(String raw) {
-    final parts = raw.trim().split('.');
-    if (parts.length == 3) {
-      final d = int.tryParse(parts[0]);
-      final m = int.tryParse(parts[1]);
-      final y = int.tryParse(parts[2]);
-      if (d != null && m != null && y != null) {
-        final result = DateTime(y,m,d);
-        if (result.day==d && result.month==m && result.year==y) return result;
-      }
-    }
-    return DateTime.tryParse(raw);
-  }
-
   List<List<String>> newestFirst(List<List<String>> source, int dateColumn) {
     final indexed = source.asMap().entries.toList();
     indexed.sort((a,b) {
-      final da = recordDate(cell(a.value,dateColumn));
-      final db = recordDate(cell(b.value,dateColumn));
+      final da = parseRecordDate(cell(a.value,dateColumn));
+      final db = parseRecordDate(cell(b.value,dateColumn));
       if (da != null && db != null) {
         final diff = db.compareTo(da);
         if (diff != 0) return diff;
@@ -435,19 +423,8 @@ class _BudowaAppState extends State<BudowaApp> {
     final grouped = <String, List<List<String>>>{};
     for (final record in rows.reversed) {
       if (!hasVisibleValues(record)) continue;
-      final date = cell(record,0).isEmpty ? 'Без дати' : cell(record,0);
+      final date = cell(record,0).isEmpty ? 'Без дати' : displayRecordDate(cell(record,0));
       grouped.putIfAbsent(date, () => <List<String>>[]).add(record);
-    }
-    DateTime? parseDate(String value) {
-      final parts = value.split('.');
-      if (parts.length != 3) return null;
-      final day = int.tryParse(parts[0]);
-      final month = int.tryParse(parts[1]);
-      final year = int.tryParse(parts[2]);
-      if (day == null || month == null || year == null) return null;
-      final date = DateTime(year,month,day);
-      return date.day==day && date.month==month && date.year==year
-          ? date : null;
     }
     for (final records in grouped.values) {
       records.sort((a,b) {
@@ -457,7 +434,7 @@ class _BudowaAppState extends State<BudowaApp> {
       });
     }
     final dates = grouped.keys.toList()..sort((a,b) {
-      final da = parseDate(a); final db = parseDate(b);
+      final da = parseRecordDate(a); final db = parseRecordDate(b);
       if (da!=null && db!=null) return db.compareTo(da);
       if (da!=null) return -1;
       if (db!=null) return 1;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'sheet_record_editor.dart' show displayRecordDate, formatRecordDate, parseRecordDate;
 
 /// TEST-only entry form. It never writes to Google Sheets.
 class HoursEntryForm extends StatefulWidget {
@@ -160,7 +161,7 @@ class _HoursEntryFormState extends State<HoursEntryForm> {
           const SizedBox(height: 12),
           ListTile(
             title: const Text('Дата'),
-            subtitle: Text('${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}'),
+            subtitle: Text(formatRecordDate(date)),
             trailing: const Icon(Icons.calendar_month),
             onTap: () async {
               final chosen = await showDatePicker(context: context, initialDate: date,
@@ -227,7 +228,7 @@ class _HoursEntryFormState extends State<HoursEntryForm> {
               final item = drafts[i];
               return Card(child: ListTile(
                 title: Text('${item['employee']} — ${item['object']}'),
-                subtitle: Text('${item['date']} · ${item['start']}–${item['end']} · ${item['hours']} год'),
+                subtitle: Text('${displayRecordDate(item['date']!)} · ${item['start']}–${item['end']} · ${item['hours']} год'),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   IconButton(
                     tooltip: 'Редагувати чернетку',
@@ -292,7 +293,7 @@ class _HoursTabDraftFormState extends State<HoursTabDraftForm> {
       case 'Об’єкти':
         return ['Об’єкт', 'Адреса', 'Активний (Так/Ні)'];
       case 'Історія ставок':
-        return ['Працівник', 'Діє від (РРРР-ММ-ДД)', 'Ставка netto/год', 'Примітка'];
+        return ['Працівник', 'Діє від (ДД.ММ.РРРР)', 'Ставка netto/год', 'Примітка'];
       default:
         return [];
     }
@@ -327,10 +328,9 @@ class _HoursTabDraftFormState extends State<HoursTabDraftForm> {
       return 'Вкажіть Так або Ні';
     }
     if (label.startsWith('Діє від')) {
-      final match = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text);
-      final parsed = DateTime.tryParse(text);
-      if (!match || parsed == null || parsed.toIso8601String().substring(0, 10) != text) {
-        return 'Формат РРРР-ММ-ДД';
+      final match = RegExp(r'^\d{2}\.\d{2}\.\d{4}$').hasMatch(text);
+      if (!match || parseRecordDate(text) == null) {
+        return 'Формат ДД.ММ.РРРР';
       }
     }
     return null;
@@ -457,7 +457,7 @@ class _FinanceTabDraftFormState extends State<FinanceTabDraftForm> {
   List<String> get labels {
     switch (widget.tab) {
       case 'Операції':
-        return ['Дата (РРРР-ММ-ДД)', 'Хто', 'Сума', 'Тип операції (Надходження/Витрати)',
+        return ['Дата (ДД.ММ.РРРР)', 'Хто', 'Сума', 'Тип операції (Надходження/Витрати)',
           'Опис', 'Категорія', 'Об’єкт', 'Документ №'];
       case 'Закупівельники':
         return ['Ім’я'];
@@ -542,10 +542,9 @@ class _FinanceTabDraftFormState extends State<FinanceTabDraftForm> {
       }
     }
     if (label.startsWith('Дата')) {
-      final match = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value);
-      final parsed = DateTime.tryParse(value);
-      if (!match || parsed == null || parsed.toIso8601String().substring(0, 10) != value) {
-        return 'Формат РРРР-ММ-ДД';
+      final match = RegExp(r'^\d{2}\.\d{2}\.\d{4}$').hasMatch(value);
+      if (!match || parseRecordDate(value) == null) {
+        return 'Формат ДД.ММ.РРРР';
       }
     }
     if (label.startsWith('Тип операції') && !['Надходження', 'Витрати'].contains(value)) {
