@@ -9,7 +9,11 @@ const source = fs.readFileSync(__dirname + '/Code.gs', 'utf8');
 const scopes = manifest.oauthScopes;
 assert.equal(manifest.timeZone, 'Europe/Warsaw');
 assert.equal(manifest.runtimeVersion, 'V8');
-assert.deepEqual(manifest.dependencies, {});
+assert.deepEqual(manifest.dependencies, {
+  enabledAdvancedServices: [
+    { userSymbol: 'Sheets', version: 'v4', serviceId: 'sheets' },
+  ],
+}, 'Keep Google Sheets API v4 enabled for effective cell formatting');
 assert.ok(manifest.webapp, 'Keep the existing Web App configuration during manifest replacement');
 assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING',
   'Web App must run as project deploying user');
