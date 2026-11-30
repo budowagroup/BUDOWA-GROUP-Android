@@ -55,7 +55,7 @@ int _compareDates(String a, String b) {
 
 /// Sort the view only. Group contents retain the original row objects so the
 /// physical spreadsheet-row mapping used by UPDATE never changes.
-List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode) {
+List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode, {String? selectedKey}) {
   final grouped = <String, List<List<String>>>{};
   final sourceOrder = Map<List<String>, int>.identity();
   for (var i = 0; i < rows.length; i++) {
