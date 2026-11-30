@@ -59,7 +59,7 @@ class ApiHealthStatus {
       version: version,
       dataSource: dataSource,
       canWriteTest: canWrite,
-      canWriteOpenWorkHours: canWrite && capabilities is Map &&
+      canWriteOpenWorkHours: canWrite &&
           capabilities['openWorkHours'] == true,
     );
   }
