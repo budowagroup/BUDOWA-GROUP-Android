@@ -1,3 +1,4 @@
+import 'work_hours_sort.dart' show compareSortNames;
 /// Reference values for TEST write forms, retrieved from the same authorized
 /// Google Apps Script API as all accounting records. No mutation is performed.
 class LookupSpec {
@@ -97,6 +98,17 @@ Future<Map<int, List<String>>> loadLookupOptions(
     }
     // Preserve the order of the actual Google Sheets reference list.
     final options = seen.toList();
+    if (spec.book=='hours' && spec.tab=='Працівники') {
+      final statuses=<String,bool>{
+        for(final row in source)
+          if(row.length>3 && row[0].toString().trim().isNotEmpty)
+            row[0].toString().trim():row[3].toString().trim()=='Так'
+      };
+      options.sort((a,b) {
+        final aa=statuses[a]!=false,bb=statuses[b]!=false;
+        return aa!=bb ? (aa?-1:1) : compareSortNames(a,b);
+      });
+    }
     if (options.isEmpty && spec.required) {
       throw FormatException('Довідник «${spec.tab}» порожній');
     }

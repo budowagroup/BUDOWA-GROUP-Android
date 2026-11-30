@@ -69,7 +69,19 @@ function doPost(e) {
     }
     if (!adminVerified) throw new Error('ADMIN_PIN_REQUIRED');
     if (request.action === 'read') {
-      var readResult={ok:true,rows:bgRead_(request)};
+      var readResult={ok:true};
+      if (request.includeCellStyles === true) {
+        try {
+          var formatted=bgFormattedRead_(request);
+          readResult.rows=formatted.rows;
+          readResult.cellStyles=formatted.cellStyles;
+        } catch (formatError) {
+          readResult.rows=bgRead_(request);
+          readResult.cellStylesError='CELL_STYLES_UNAVAILABLE';
+        }
+      } else {
+        readResult.rows=bgRead_(request);
+      }
       // Opt-in metadata for recent Android clients; legacy v0.4 reads stay
       // compatible. The last meaningful record can occur after blank rows.
       if (request.includeMeta === true) {
@@ -160,6 +172,61 @@ function bgRead_(request) {
   if (start > target.sheet.getMaxRows()) return [];
   var count = Math.min(limit,target.sheet.getMaxRows()-start+1);
   return target.sheet.getRange(start,1,count,cfg.width).getDisplayValues();
+}
+// effectiveFormat includes evaluated conditional formatting, unlike raw
+// user-entered format. Keep values and styles in the same API response.
+function bgRgbHex_(style,rgb,theme,fallback) {
+  var color=style && (style.rgbColor || theme[style.themeColor]) || rgb;
+  if (!color) return fallback;
+  return '#'+['red','green','blue'].map(function(key){
+    var n=Math.round(Math.max(0,Math.min(1,Number(color[key]||0)))*255);
+    return ('0'+n.toString(16)).slice(-2).toUpperCase();
+  }).join('');
+}
+function bgFormattedPage_(payload,start,count,width) {
+  var theme=Object.create(null);
+  var themeColors=(payload.properties && payload.properties.spreadsheetTheme &&
+    payload.properties.spreadsheetTheme.themeColors)||[];
+  themeColors.forEach(function(entry){
+    if(entry.color && entry.color.rgbColor) theme[entry.colorType]=entry.color.rgbColor;
+  });
+  var grid=payload.sheets && payload.sheets[0] && payload.sheets[0].data && payload.sheets[0].data[0];
+  if(!grid || (grid.startRow||0)!==start-1 || (grid.startColumn||0)!==0) {
+    throw new Error('INVALID_FORMAT_PAGE');
+  }
+  var rows=[],cellStyles=[];
+  for(var i=0;i<count;i++) {
+    var values=(grid.rowData && grid.rowData[i] && grid.rowData[i].values)||[];
+    var row=[],styles=[];
+    for(var j=0;j<width;j++){
+      var c=values[j]||{},format=c.effectiveFormat||{},text=format.textFormat||{};
+      row.push(c.formattedValue == null ? '' : String(c.formattedValue));
+      styles.push([
+        bgRgbHex_(format.backgroundColorStyle,format.backgroundColor,theme,'#FFFFFF'),
+        bgRgbHex_(text.foregroundColorStyle,text.foregroundColor,theme,'#000000')
+      ]);
+    }
+    rows.push(row);cellStyles.push(styles);
+  }
+  return {rows:rows,cellStyles:cellStyles};
+}
+function bgFormattedRead_(request) {
+  var target=bgTarget_(request,false),cfg=target.cfg;
+  var start=Number(request.start||cfg.start),limit=Number(request.limit||30);
+  if(!Number.isInteger(start)||start<cfg.start||
+    !Number.isInteger(limit)||limit<1||limit>100) throw new Error('INVALID_PAGE');
+  if(start>target.sheet.getMaxRows()) return {rows:[],cellStyles:[]};
+  var count=Math.min(limit,target.sheet.getMaxRows()-start+1);
+  var column='',n=cfg.width;
+  while(n>0){n--;column=String.fromCharCode(65+n%26)+column;n=Math.floor(n/26);}
+  var range="'"+target.tab.replace(/'/g,"''")+"'!A"+start+':'+column+(start+count-1);
+  var fields='properties(spreadsheetTheme),sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveFormat(backgroundColor,backgroundColorStyle,textFormat(foregroundColor,foregroundColorStyle))))))';
+  var url='https://sheets.googleapis.com/v4/spreadsheets/'+BG_TEST.ids[target.book]+
+    '?ranges='+encodeURIComponent(range)+'&fields='+encodeURIComponent(fields);
+  var response=UrlFetchApp.fetch(url,{headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},
+    muteHttpExceptions:true,followRedirects:false});
+  if(response.getResponseCode()!==200) throw new Error('CELL_STYLES_UNAVAILABLE');
+  return bgFormattedPage_(JSON.parse(response.getContentText()),start,count,cfg.width);
 }
 // Read presentation metadata only from the configured TEST workbooks.
 // Match exact-value conditional formatting rules without evaluating formulas.

@@ -140,8 +140,9 @@ class OperationsFilterSelector extends StatelessWidget {
   final OperationsSort mode;
   final String? selectedKey;
   final ValueChanged<String?>? onChanged;
+  final Color Function(String)? choiceColor;
   const OperationsFilterSelector({super.key, required this.rows, required this.mode,
-    this.selectedKey, this.onChanged});
+    this.selectedKey, this.onChanged,this.choiceColor});
 
   @override
   Widget build(BuildContext context) {
@@ -165,9 +166,11 @@ class OperationsFilterSelector extends StatelessWidget {
       items: [
         DropdownMenuItem(value: all, child: Text(mode.allLabel)),
         for (final key in keys)
-          DropdownMenuItem(value: encoded(key), child: Text(
-            key.isEmpty ? mode.missingLabel : key,
-            maxLines: 1, overflow: TextOverflow.ellipsis)),
+          DropdownMenuItem(value: encoded(key), child: Row(children:[
+            if(choiceColor!=null && key.isNotEmpty) ...[
+              Container(width:18,height:18,color:choiceColor!(key)),const SizedBox(width:8)],
+            Expanded(child:Text(key.isEmpty ? mode.missingLabel : key,maxLines:1,overflow:TextOverflow.ellipsis)),
+          ])),
       ],
       onChanged: onChanged == null || keys.isEmpty ? null : (choice) {
         if (choice != null) onChanged!(choice == all ? null : choice.substring(4));

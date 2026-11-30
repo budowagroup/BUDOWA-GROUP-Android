@@ -19,8 +19,10 @@ class SheetPresentation {
     objects: {
       'Legionowo Michał': Color(0xFFE8F6E8),
       'Lomyanki Grzegorz': Color(0xFF9FC5E8),
+      'Lomyanki KWGF': Color(0xFF9FC5E8),
       'Rembertow Rafal': Color(0xFFFF9900),
       'Stare Babice Grzegorz': Color(0xFFE8EAED),
+      'Stare Babice KWGF': Color(0xFFE8EAED),
       'Адміністрація': Color(0xFF00FF00),
     },
     operations: {'Надходження': Color(0xFFD9EAD3), 'Витрати': Colors.white},
@@ -59,7 +61,14 @@ class SheetPresentation {
     );
   }
 
-  Color objectColor(String name) => objects[name.trim()] ?? Colors.white;
+  Color objectColor(String name) {
+    final key = name.trim();
+    const renamed = {'Lomyanki KWGF':'Lomyanki Grzegorz',
+      'Lomyanki Grzegorz':'Lomyanki KWGF',
+      'Stare Babice KWGF':'Stare Babice Grzegorz',
+      'Stare Babice Grzegorz':'Stare Babice KWGF'};
+    return objects[key] ?? objects[renamed[key]] ?? Colors.white;
+  }
   Color operationColor(String name) => operations[name.trim()] ?? Colors.white;
   Color financeColor(int column, String name) {
     switch (column) {

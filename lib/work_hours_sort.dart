@@ -69,24 +69,28 @@ String _groupKey(List<String> row, WorkHoursSort mode) => switch (mode) {
   WorkHoursSort.project => _cell(row, 2),
 };
 
-int _compareGroupKeys(String a, String b, WorkHoursSort mode) {
+int _compareGroupKeys(String a, String b, WorkHoursSort mode, [Map<String,bool> employeeActive=const {}]) {
   if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
+  if(mode==WorkHoursSort.worker) {
+    final activeA=employeeActive[a]!=false, activeB=employeeActive[b]!=false;
+    if(activeA!=activeB) return activeA?-1:1;
+  }
   return mode == WorkHoursSort.date ? _compareDates(a, b) : compareSortNames(a, b);
 }
 
 /// Only distinct values that occur in actual nonempty work-hours records.
-List<String> workHoursFilterKeys(List<List<String>> rows, WorkHoursSort mode) {
+List<String> workHoursFilterKeys(List<List<String>> rows, WorkHoursSort mode, {Map<String,bool> employeeActive=const {}}) {
   final keys = <String>{
     for (final row in rows)
       if (row.any((v) => v.trim().isNotEmpty)) _groupKey(row, mode),
   }.toList();
-  keys.sort((a, b) => _compareGroupKeys(a, b, mode));
+  keys.sort((a, b) => _compareGroupKeys(a, b, mode,employeeActive));
   return keys;
 }
 
 /// Sort the view only. Group contents retain the original row objects so the
 /// physical spreadsheet-row mapping used by UPDATE never changes.
-List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode, {String? selectedKey}) {
+List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode, {String? selectedKey,Map<String,bool> employeeActive=const {}}) {
   final grouped = <String, List<List<String>>>{};
   final sourceOrder = Map<List<String>, int>.identity();
   for (var i = 0; i < rows.length; i++) {
@@ -101,7 +105,7 @@ List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode,
   // removes the selected value, fall back to all instead of hiding records.
   final keys = selectedKey != null && grouped.containsKey(selectedKey)
       ? <String>[selectedKey]
-      : (grouped.keys.toList()..sort((a, b) => _compareGroupKeys(a, b, mode)));
+      : (grouped.keys.toList()..sort((a, b) => _compareGroupKeys(a, b, mode,employeeActive)));
   for (final key in keys) {
     final records = grouped[key]!;
     records.sort((a, b) {
@@ -157,12 +161,14 @@ class WorkHoursFilterSelector extends StatelessWidget {
   final WorkHoursSort mode;
   final String? selectedKey;
   final ValueChanged<String?>? onChanged;
+  final Map<String,bool> employeeActive;
+  final Color Function(String)? choiceColor;
   const WorkHoursFilterSelector({super.key, required this.rows, required this.mode,
-    this.selectedKey, this.onChanged});
+    this.selectedKey, this.onChanged,this.employeeActive=const {},this.choiceColor});
 
   @override
   Widget build(BuildContext context) {
-    final keys = workHoursFilterKeys(rows, mode);
+    final keys = workHoursFilterKeys(rows, mode,employeeActive:employeeActive);
     final effective = keys.contains(selectedKey) ? selectedKey : null;
     const all = 'all';
     String encoded(String key) => 'key:$key';
@@ -183,9 +189,11 @@ class WorkHoursFilterSelector extends StatelessWidget {
       items: [
         DropdownMenuItem(value: all, child: Text(mode.allLabel)),
         for (final key in keys)
-          DropdownMenuItem(value: encoded(key), child: Text(
-            key.isEmpty ? mode.missingLabel : key,
-            maxLines: 1, overflow: TextOverflow.ellipsis)),
+          DropdownMenuItem(value: encoded(key), child: Row(children:[
+            if(choiceColor!=null && key.isNotEmpty) ...[
+              Container(width:18,height:18,color:choiceColor!(key)),const SizedBox(width:8)],
+            Expanded(child:Text(key.isEmpty ? mode.missingLabel : key,maxLines:1,overflow:TextOverflow.ellipsis)),
+          ])),
       ],
       onChanged: onChanged == null || keys.isEmpty ? null : (choice) {
         if (choice != null) onChanged!(choice == all ? null : choice.substring(4));
@@ -200,13 +208,14 @@ class WorkHoursGroupedList extends StatelessWidget {
   final WorkHoursSort mode;
   final String? selectedKey;
   final Widget Function(List<String>, int) recordBuilder;
+  final Map<String,bool> employeeActive;
   const WorkHoursGroupedList({super.key, required this.rows, required this.mode,
-    this.selectedKey, required this.recordBuilder});
+    this.selectedKey, required this.recordBuilder,this.employeeActive=const {}});
 
   @override
   Widget build(BuildContext context) {
     final entries = <Object>[
-      for (final group in groupWorkHours(rows, mode, selectedKey: selectedKey)) ...[group, ...group.records]
+      for (final group in groupWorkHours(rows, mode, selectedKey: selectedKey,employeeActive:employeeActive)) ...[group, ...group.records]
     ];
     return ListView.builder(
       key: ValueKey(('work-hours', mode, selectedKey)),

@@ -5,7 +5,8 @@ import 'sheet_record_editor.dart' show displayRecordDate, formatRecordDate, pars
 class HoursEntryForm extends StatefulWidget {
   final Map<int, List<String>> options;
   final Color Function(String)? objectColor;
-  const HoursEntryForm({super.key, this.options = const {}, this.objectColor});
+  final Color Function(String)? employeeColor;
+  const HoursEntryForm({super.key, this.options = const {}, this.objectColor,this.employeeColor});
   @override
   State<HoursEntryForm> createState() => _HoursEntryFormState();
 }
@@ -119,8 +120,8 @@ class _HoursEntryFormState extends State<HoursEntryForm> {
       isExpanded: true,
       decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
       items: choices.map((v) => DropdownMenuItem(value: v, child: Row(children: [
-        if (column == 2) ...[Container(width: 20, height: 20,
-          color: widget.objectColor?.call(v) ?? Colors.white), const SizedBox(width: 8)],
+        if (column == 2 || column == 1) ...[Container(width: 20, height: 20,
+          color: (column==2?widget.objectColor?.call(v):widget.employeeColor?.call(v)) ?? Colors.white), const SizedBox(width: 8)],
         Expanded(child: Text(v, overflow: TextOverflow.ellipsis)),
       ]))).toList(),
       onChanged: (v) => setState(() { controller.text = v ?? ''; preview = false; }),
@@ -134,7 +135,7 @@ class _HoursEntryFormState extends State<HoursEntryForm> {
       key: ValueKey((column, editingIndex, current)),
       initialValue: choices.contains(current) ? current : '',
       isExpanded: true,
-      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(),filled:true,fillColor:widget.objectColor?.call(object.text)??Colors.white),
       items: choices.map((v) => DropdownMenuItem(value: v, child: Text(v.isEmpty ? 'Не вибрано' : v))).toList(),
       onChanged: (v) => setState(() { change(v ?? ''); preview = false; }),
       validator: (v) {
@@ -182,7 +183,7 @@ class _HoursEntryFormState extends State<HoursEntryForm> {
           ),
           const SizedBox(height: 12),
           TextFormField(controller: advance, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Аванс (zł)', border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: 'Аванс (zł)', border: const OutlineInputBorder(),filled:true,fillColor:widget.objectColor?.call(object.text)??Colors.white),
             validator: (v) {
               final value = double.tryParse((v ?? '').replaceAll(',', '.'));
               return value == null || !value.isFinite || value < 0 ? 'Вкажіть суму від 0' : null;
@@ -191,7 +192,7 @@ class _HoursEntryFormState extends State<HoursEntryForm> {
           monthField(10, 'Місяць авансу', advanceMonth, (v) => advanceMonth = v),
           const SizedBox(height: 12),
           TextFormField(controller: payment, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Оплата (zł)', border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: 'Оплата (zł)', border: const OutlineInputBorder(),filled:true,fillColor:widget.objectColor?.call(object.text)??Colors.white),
             validator: (v) { final n = double.tryParse((v ?? '').replaceAll(',', '.')); return n == null || !n.isFinite || n < 0 ? 'Некоректна сума' : null; }),
           const SizedBox(height: 12),
           monthField(12, 'Місяць оплати', paymentMonth, (v) => paymentMonth = v),

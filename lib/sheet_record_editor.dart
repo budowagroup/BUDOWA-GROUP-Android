@@ -1,3 +1,4 @@
+import 'cell_presentation.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 
@@ -169,9 +170,11 @@ class SheetRecordEditor extends StatefulWidget {
   final Map<int,List<String>> options;
   final Color Function(String)? objectColor;
   final Color Function(int,String)? referenceColor;
+  final Color Function(String)? employeeColor;
+  final SheetCellStyle Function(int)? originalStyle;
   final Future<void> Function(Map<String,String> values,String requestId) onSave;
   const SheetRecordEditor({super.key,required this.book,required this.tab,
-    required this.onSave,this.sheetRow,this.original,this.options=const {},this.objectColor,this.referenceColor});
+    required this.onSave,this.sheetRow,this.original,this.options=const {},this.objectColor,this.referenceColor,this.employeeColor,this.originalStyle});
   @override
   State<SheetRecordEditor> createState()=>_SheetRecordEditorState();
 }
@@ -352,24 +355,45 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
     return f.kind == 'active' ? const ['Так','Ні'] : const ['Надходження','Витрати'];
   }
 
+  Color? choiceColor(TestField f,String value) {
+    if(value.isEmpty) return null;
+    if(f.kind=='active') return value=='Ні'
+      ? (widget.tab=='Обʼєкти'?const Color(0xFF9EC4E8):const Color(0xFFE06666))
+      : const Color(0xFFFFF8E0);
+    if(widget.book=='finance' && widget.tab=='Операції' && const [2,4,6,7].contains(f.column))
+      return widget.referenceColor?.call(f.column,value) ??
+        (f.kind=='operation' && value=='Надходження' ? const Color(0xFFD9EAD3) :
+         f.column==7 ? widget.objectColor?.call(value) : Colors.white);
+    if(widget.book=='hours' && widget.tab=='Робочі години') {
+      if(f.column==1) return widget.employeeColor?.call(value);
+      if(f.column==2) return widget.objectColor?.call(value);
+      if(f.column==10 || f.column==12) return widget.objectColor?.call(controllers[2]!.text);
+    }
+    if(widget.tab=='Історія ставок' && f.column==0) return widget.employeeColor?.call(value);
+    return null;
+  }
+  Color? inputColor(TestField f) {
+    if(widget.tab=='Робочі години' && const [2,9,10,11,12].contains(f.column))
+      return widget.objectColor?.call(controllers[2]?.text??'');
+    if(widget.tab=='Операції') {
+      if(f.column==7) return widget.objectColor?.call(controllers[7]?.text??'');
+      if(controllers[4]?.text=='Надходження') return widget.referenceColor?.call(4,'Надходження')??const Color(0xFFD9EAD3);
+      if(f.column==3) return const Color(0xFFFFF2CC);
+      return Colors.white;
+    }
+    if(widget.tab=='Працівники') return controllers[3]?.text=='Ні'?const Color(0xFFE06666):const Color(0xFFFFF8E0);
+    if(widget.tab=='Обʼєкти' && controllers[2]?.text=='Ні') return const Color(0xFF9EC4E8);
+    return widget.originalStyle?.call(f.column).background;
+  }
   Widget choiceLabel(TestField f, String value) {
-    final objectField = (widget.book == 'finance' && widget.tab == 'Операції' && f.column == 7)
-      || (widget.book == 'hours' && widget.tab == 'Робочі години' && f.column == 2);
-    final financeReference = widget.book=='finance' && widget.tab=='Операції' && const [2,4,6,7].contains(f.column);
-    final operationColor = f.kind != 'operation' ? null :
-        value == 'Надходження' ? const Color(0xFFD9EAD3) : Colors.white;
-    final color = financeReference ? widget.referenceColor?.call(f.column,value) ?? operationColor ?? (objectField ? widget.objectColor?.call(value) : null) ?? Colors.white : objectField ? widget.objectColor?.call(value) : null;
+    final color=choiceColor(f,value);
     return Row(children: [
-      if (color != null && value.isNotEmpty) ...[
-        Container(width: 20, height: 20, decoration: BoxDecoration(
-          color: color,
-          border: Border.all(color: Colors.black26),
-          borderRadius: BorderRadius.circular(4))),
-        const SizedBox(width: 8),
+      if (color != null) ...[
+        Container(width:20,height:20,decoration:BoxDecoration(
+          color:color,border:Border.all(color:Colors.black26),borderRadius:BorderRadius.circular(4))),
+        const SizedBox(width:8),
       ],
-      Expanded(child: Text(value.isEmpty ? 'Не вибрано' : value,
-        style: TextStyle(color: f.kind == 'operation' ? Colors.black87 : null),
-        overflow: TextOverflow.ellipsis)),
+      Expanded(child:Text(value.isEmpty?'Не вибрано':value,overflow:TextOverflow.ellipsis)),
     ]);
   }
 
@@ -398,6 +422,7 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
               isExpanded:true,
               decoration:InputDecoration(
                 labelText:f.name,
+                filled:inputColor(f)!=null,fillColor:inputColor(f),
                 border:const OutlineInputBorder(),
                 helperText:widget.options.containsKey(f.column)
                     ? 'Дані з відповідного довідника Google Sheets' : null,
@@ -405,13 +430,14 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
               items:fieldChoices(f).map((s)=>DropdownMenuItem(
                 value:s,child:choiceLabel(f,s))).toList(),
               onChanged:saving||isLockedName(f)?null:
-                (v){controllers[f.column]!.text=v??'';},
+                (v){setState(()=>controllers[f.column]!.text=v??'');},
               validator:(v)=>check(f,v??controllers[f.column]!.text))
           :TextFormField(
               controller:controllers[f.column],enabled:!saving && !isLockedName(f),
               keyboardType:f.kind=='number'||f.kind=='positive'
                 ?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,
               decoration:InputDecoration(labelText:f.name,border:const OutlineInputBorder(),
+                filled:inputColor(f)!=null,fillColor:inputColor(f),
                 hintText:f.kind=='date'?'ДД.ММ.РРРР':null,
                 helperText:f.column==5&&widget.tab=='Робочі години'
                   ?'Перерва в годинах (0,5 = 30 хв)':null,
