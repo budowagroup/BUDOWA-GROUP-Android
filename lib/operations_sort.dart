@@ -42,7 +42,7 @@ String _cell(List<String> row, int column) =>
 
 /// Sort only the presentation, retaining original row objects for safe edits.
 /// Within groups, retain the existing newest-first ordering.
-List<OperationsGroup> groupOperations(List<List<String>> source, OperationsSort mode) {
+List<OperationsGroup> groupOperations(List<List<String>> source, OperationsSort mode, {String? selectedKey}) {
   final indexed = source.asMap().entries.where((entry) =>
     entry.value.any((value) => value.trim().isNotEmpty)).toList();
   indexed.sort((a, b) {
