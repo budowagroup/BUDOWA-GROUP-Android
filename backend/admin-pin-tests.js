@@ -44,6 +44,7 @@ ctx.bgVerify_=(token)=>{
   if(token==='owner')return {email:'biuro.budowa.group@gmail.com',sub:'owner-sub'};
   if(token==='first')return {email:'first@example.test',sub:'first-sub'};
   if(token==='second')return {email:'second@example.test',sub:'second-sub'};
+  if(token==='third')return {email:'third@example.test',sub:'third-sub'};
   return {email:'outsider@example.test',sub:'stranger-sub'};
 };
 ctx.bgRead_=()=>[['DATA_FROM_TEST']];
@@ -52,6 +53,7 @@ function test(name,fn){fn();count++;process.stdout.write('PASS '+name+'\n');}
 function call(body){return JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(body)}}).text);}
 const samplePinOne='sample-not-a-real-secret-1!';
 const samplePinTwo='sample-not-a-real-secret-2!';
+const samplePinThree='sample-not-a-real-secret-3!';
 test('no admin data without second factor',()=>{
   const r=call({idToken:'first',action:'read',book:'hours',tab:'Працівники'});
   assert.equal(r.error,'ADMIN_PIN_REQUIRED');
@@ -88,21 +90,55 @@ test('correct personal PIN grants short-lived session',()=>{
   assert.equal(health.ok,true);
   assert.equal(health.adminPinVerified,true);
   assert.equal(health.capabilities.write,false);
-  assert.equal(health.version,'0.6');
+  assert.equal(health.version,'0.8');
 });
 test('one admin session never authenticates another',()=>{
   assert.equal(call({idToken:'second',action:'read',adminSession:session}).error,'ADMIN_PIN_REQUIRED');
   assert.equal(call({idToken:'outsider',action:'read',adminSession:session}).error,'FORBIDDEN');
   assert.equal(call({idToken:'second',action:'adminPinLogin',adminPin:samplePinOne}).error,'ADMIN_PIN_INVALID');
 });
-test('authenticated admin reads TEST data but cannot write or audit',()=>{
+test('authenticated admin reads TEST data but writes disabled and audit forbidden',()=>{
   assert.equal(call({idToken:'first',action:'read',adminSession:session,book:'hours',tab:'Працівники'}).rows[0][0],'DATA_FROM_TEST');
-  assert.equal(call({idToken:'first',action:'create',adminSession:session}).error,'FORBIDDEN');
+  assert.equal(call({idToken:'first',action:'create',adminSession:session}).error,'TEST_WRITES_DISABLED');
   assert.equal(call({idToken:'first',action:'history',adminSession:session}).error,'FORBIDDEN');
 });
 test('owner remains unaffected and no PIN can grant owner role',()=>{
   assert.equal(call({idToken:'owner',action:'health'}).role,'owner');
   assert.equal(call({idToken:'owner',action:'adminPinLogin',adminPin:samplePinOne}).error,'FORBIDDEN');
+});
+test('append third administrator without resetting either existing PIN',()=>{
+  const before={...props};
+  props.READ_ONLY_ADMINS+=',third@example.test';
+  assert.throws(()=>ctx.bgInitializeAdminPins(),/ADMIN_PIN_SETUP_INCOMPLETE/);
+  assert.equal(call({idToken:'third',action:'adminPinLogin',adminPin:samplePinThree}).error,'ADMIN_PIN_NOT_CONFIGURED');
+  props.ADMIN_PIN_SETUP_3=samplePinThree;
+  assert.equal(ctx.bgInitializeAdminPins(),'ADMIN_PINS_CONFIGURED');
+  assert.equal(props.ADMIN_PIN_SETUP_3,undefined);
+  for (const key of Object.keys(before).filter(k=>k.startsWith('ADMIN_PIN_HASH_')||k==='ADMIN_PIN_PEPPER')) {
+    assert.equal(props[key],before[key]);
+  }
+  assert.equal(call({idToken:'first',action:'health',adminSession:session}).adminPinVerified,true);
+});
+test('all three admins can write only with valid personal PIN sessions and TEST flag',()=>{
+  props.ENABLE_TEST_WRITES='true';
+  ctx.bgWrite_=(req,email,role)=>({ok:true,actor:email,role,action:req.action});
+  const accounts=[['first',samplePinOne],['second',samplePinTwo],['third',samplePinThree]];
+  for (const [user,pin] of accounts) {
+    assert.equal(call({idToken:user,action:'health'}).capabilities.write,false);
+    assert.equal(call({idToken:user,action:'create'}).error,'ADMIN_PIN_REQUIRED');
+    const result=call({idToken:user,action:'adminPinLogin',adminPin:pin});
+    assert.equal(result.ok,true);
+    const adminSession=result.adminSession;
+    assert.equal(call({idToken:user,action:'health',adminSession}).capabilities.write,true);
+    for (const action of ['create','update']) {
+      const r=call({idToken:user,action,adminSession,actor:'spoofed'});
+      assert.equal(r.actor,user+'@example.test');
+      assert.equal(r.role,'admin');
+      assert.equal(r.action,action);
+    }
+    assert.equal(call({idToken:user,action:'history',adminSession,includeDetails:true}).error,'FORBIDDEN');
+  }
+  props.ENABLE_TEST_WRITES='false';
 });
 test('success needs valid session and invalidation follows credential change',()=>{
   const key=ctx.bgPinKey_('first@example.test');

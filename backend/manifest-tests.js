@@ -9,7 +9,11 @@ const source = fs.readFileSync(__dirname + '/Code.gs', 'utf8');
 const scopes = manifest.oauthScopes;
 assert.equal(manifest.timeZone, 'Europe/Warsaw');
 assert.equal(manifest.runtimeVersion, 'V8');
-assert.deepEqual(manifest.dependencies, {});
+assert.deepEqual(manifest.dependencies, {
+  enabledAdvancedServices: [
+    { userSymbol: 'Sheets', version: 'v4', serviceId: 'sheets' },
+  ],
+}, 'Keep Google Sheets API v4 enabled for effective cell formatting');
 assert.ok(manifest.webapp, 'Keep the existing Web App configuration during manifest replacement');
 assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING',
   'Web App must run as project deploying user');
@@ -27,7 +31,9 @@ assert.ok(!scopes.includes('https://www.googleapis.com/auth/spreadsheets.readonl
 assert.ok(source.includes("getProperty('ENABLE_TEST_WRITES') === 'true'"),
   'Write permission must default to disabled');
 assert.ok(source.includes("role !== 'owner'"),
-  'Only owner may enable test writes');
+  'Only owner may read audit history');
+assert.ok(source.includes("writesEnabled && adminVerified && (role === 'owner' || role === 'admin')"),
+  'Owner or verified admin must satisfy the TEST write flag');
 assert.ok(!source.includes('1Dk5qsoBVcHfPBIhmsFuKw7mezYZ1HMBir0luChjYRpI'),
   'Original employee-hours book must never be a backend write target');
 assert.ok(!source.includes('1DFvgdekEnL-ewhhDVfBTuiDcxSRvN5RPfx1OYfYVC3Y'),

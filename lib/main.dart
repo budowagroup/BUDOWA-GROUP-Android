@@ -1,3 +1,5 @@
+import 'cell_presentation.dart';
+import 'audit_history_screen.dart';
 import 'api_health_status.dart';
 import 'app_navigation_controller.dart';
 import 'admin_pin_screen.dart';
@@ -5,6 +7,9 @@ import 'read_only_diagnostics.dart';
 import 'hours_entry_form.dart';
 import 'sheet_record_editor.dart';
 import 'edit_reference_data.dart';
+import 'sheet_presentation.dart';
+import 'work_hours_sort.dart';
+import 'operations_sort.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -50,9 +55,18 @@ class _BudowaAppState extends State<BudowaApp> {
   }
   String book = 'hours';
   String tab = 'Робочі години';
+  WorkHoursSort workHoursSort = WorkHoursSort.date;
+  String? workHoursFilterKey;
+  OperationsSort operationsSort = OperationsSort.date;
+  String? operationsFilterKey;
   List<List<String>> rows = [];
   List<int> sheetRowNumbers = [];
   bool canWriteTest = false;
+  SheetPresentation presentation = SheetPresentation.snapshot;
+  SheetCellStyles cellStyles = SheetCellStyles();
+  Map<String, bool> employeeActive = {};
+  Map<String, Color> employeeColors = {};
+  bool exactCellStyles = false;
 
   // Labels verified against the TEST sheets' actual header rows.
   List<String> get columnLabels {
@@ -100,6 +114,55 @@ class _BudowaAppState extends State<BudowaApp> {
       }.contains(tab)
       : <String>{'Операції', 'Закупівельники', 'Довідники'}.contains(tab);
 
+  Future<SheetPresentation> readPresentation(String selectedBook, String selectedTab, String idToken) async {
+    final firstRow = selectedTab == 'Панель' ? 3 : selectedTab == 'Розрахунок' ? 5 : 4;
+    final response = await request({
+      'action':'read','book':selectedBook,'tab':selectedTab,
+      'start':firstRow,'limit':1,'includePresentation':true,
+    },idToken);
+    return SheetPresentation.fromResponse(response);
+  }
+
+  void applyMonthOptions(String selectedBook, String selectedTab, Map<int,List<String>> options, SheetPresentation palette) {
+    if (selectedBook == 'hours' && selectedTab == 'Робочі години') {
+      options[10] = palette.advanceMonths;
+      options[12] = palette.paidMonths;
+    }
+  }
+
+  Future<void> openLocalDraft() async {
+    if (busy || account == null) return;
+    final activeAccount = account!;
+    final selectedTab = tab;
+    final selectedBook = book;
+    if (selectedTab != 'Операції' && selectedTab != 'Робочі години' && selectedTab != 'Історія ставок') {
+      await navigation.push<void>(selectedBook == 'finance'
+        ? FinanceTabDraftForm(tab: selectedTab) : HoursTabDraftForm(tab: selectedTab));
+      return;
+    }
+    setState(() { busy = true; error = null; });
+    try {
+      final tokenValue = (await activeAccount.authentication).idToken;
+      if (tokenValue == null) throw Exception('Не вдалося оновити авторизацію');
+      final options = await loadLookupOptions(
+        selectedBook, selectedTab, (payload) => request(payload, tokenValue),
+      );
+      final palette = await readPresentation(selectedBook, selectedTab, tokenValue);
+      applyMonthOptions(selectedBook, selectedTab, options, palette);
+      if (!mounted || account != activeAccount) return;
+      setState(() => presentation = palette);
+      await navigation.push<void>(selectedBook == 'finance'
+        ? FinanceTabDraftForm(tab: selectedTab, options: options, objectColor: palette.objectColor, referenceColor: palette.financeColor)
+        : selectedTab == 'Робочі години'
+          ? HoursEntryForm(options: options, objectColor: palette.objectColor, employeeColor: (name)=>employeeColors[name.trim()]??Colors.white)
+          : HoursTabDraftForm(tab: selectedTab, options: options));
+    } catch (exception) {
+      if (mounted) setState(() => error = '$exception');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> openRecordEditor([List<String>? existing]) async {
     if (!canWriteTest || !editableTab || busy) return;
     final selectedBook = book;
@@ -132,17 +195,24 @@ class _BudowaAppState extends State<BudowaApp> {
         if (mounted) setState(() => canWriteTest = false);
         throw Exception('Сервер не дозволив TEST-запис. Перевірте Apps Script.');
       }
-      final options = await loadLookupOptions(
-        selectedBook, selectedTab,
-        (payload) => request(payload, tokenValue),
-      );
+      final options = retainOriginalReferences(selectedBook, selectedTab,
+        await loadLookupOptions(selectedBook, selectedTab,
+          (payload) => request(payload, tokenValue)), existing);
+      final palette = await readPresentation(selectedBook, selectedTab, tokenValue);
+      applyMonthOptions(selectedBook, selectedTab, options, palette);
       if (!mounted || account != activeAccount) return;
+      setState(() => presentation = palette);
       final updated = await navigation.push<bool>(SheetRecordEditor(
           book: selectedBook,
           tab: selectedTab,
           sheetRow: actualRow,
+          canWriteOpenWorkHours: check.canWriteOpenWorkHours,
           original: existing,
           options: options,
+          objectColor: palette.objectColor,
+          referenceColor: palette.financeColor,
+          employeeColor: (name)=>employeeColors[name.trim()]??Colors.white,
+          originalStyle: existing==null?null:(column)=>styleFor(existing,column),
           onSave: (values, requestId) async {
             final user = account;
             if (user == null || user != activeAccount) {
@@ -158,6 +228,10 @@ class _BudowaAppState extends State<BudowaApp> {
             if (!liveHealth.canWriteTest) {
               if (mounted) setState(() => canWriteTest = false);
               throw Exception('TEST-запис вимкнено на сервері.');
+            }
+            if (selectedBook == 'hours' && selectedTab == 'Робочі години' &&
+                values['4'] == '' && !liveHealth.canWriteOpenWorkHours) {
+              throw Exception('Для збереження початку без кінця оновіть API TEST.');
             }
             final payload = <String, dynamic>{
               'action': actualRow == null ? 'create' : 'update',
@@ -186,150 +260,112 @@ class _BudowaAppState extends State<BudowaApp> {
     }
   }
 
-  Widget infoLine(String label, String value) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SizedBox(width: 138, child: Text(label,
+  SheetCellStyle styleFor(List<String> record,int column) {
+    final i=rows.indexOf(record);
+    return cellStyles.at(record,column) ?? fallbackCellStyle(book,tab,record,column,presentation,
+      physicalRow:i>=0 && i<sheetRowNumbers.length ? sheetRowNumbers[i] : null,
+      employeeActive:employeeActive);
+  }
+
+  Widget recordCell(List<String> row,int column,{String? display,bool bold=false,double size=14}) =>
+    SheetCell(value:display??cell(row,column),style:styleFor(row,column),bold:bold,fontSize:size);
+
+  Widget infoLine(List<String> record,int column,{String? label,String? display}) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      SizedBox(width: 128, child: Text(label??columnLabel(column),
         style: const TextStyle(fontSize: 13, color: Color(0xFF51647A)))),
       const SizedBox(width: 6),
-      Expanded(child: SelectableText(value,
-        style: const TextStyle(fontSize: 14))),
+      Expanded(child: recordCell(record,column,display:display)),
     ]),
   );
 
-  Color siteColor(String name) {
-    switch (name.trim().toLowerCase()) {
-      case 'legionowo michał': return const Color(0xFFE8F6E8);
-      case 'lomyanki grzegorz': return const Color(0xFF9FC5E8);
-      case 'rembertow rafal': return const Color(0xFFFF9900);
-      case 'stare babice grzegorz': return const Color(0xFFE8EAF0);
-      case 'адміністрація': return const Color(0xFF00FF00);
-      default: return const Color(0xF5FFFFFF);
-    }
-  }
+  Color siteColor(String name) => presentation.objectColor(name);
 
-  Widget dataCard(List<String> record, int index) {
+  Widget dataCard(List<String> record, int index, {bool showWorkDate = false}) {
     final isHours = book == 'hours';
-    final titleColumn = isHours
-        ? (tab == 'Робочі години' ? 1 : 0)
-        : (tab == 'Операції' ? 5 : 0);
-    final title = cell(record, titleColumn);
-    final heading = title.isNotEmpty ? title : 'Без назви';
-    final isCalculation = isHours && tab == 'Розрахунок';
     final isWork = isHours && tab == 'Робочі години';
     final isOperation = !isHours && tab == 'Операції';
-    final isDirectory = !isHours && tab == 'Довідники';
     final isWorker = isHours && tab == 'Працівники';
     final isSite = isHours && tab == 'Обʼєкти';
-    final sections = const [
-      'Серпень 2026', 'Вересень 2026', 'Жовтень 2026',
-      'Листопад 2026', 'Грудень 2026',
-    ];
-    final objectName = isSite ? cell(record,0)
-        : isWork ? cell(record,2)
-        : isOperation ? cell(record,7) : '';
+    final titleColumn=isWork ? 1 : isOperation ? 5 : 0;
+    final heading=cell(record,titleColumn);
+    final titleStyle=styleFor(record,titleColumn);
+    String displayFor(int i) {
+      final value=cell(record,i);
+      if ((isWork && i==0) || (isOperation && i==1) ||
+          (tab=='Історія ставок' && i==1)) return displayRecordDate(value);
+      if ((isOperation && i==3) ||
+          (tab=='Закупівельники' && i>=1)) return displayZloty(value);
+      return value;
+    }
     return Card(
-      color: objectName.isEmpty ? const Color(0xF5FFFFFF)
-          : siteColor(objectName),
-      margin: const EdgeInsets.only(bottom: 9),
-      child: Padding(
-        padding: const EdgeInsets.all(13),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (!isDirectory)
-            Text(heading, style: const TextStyle(
-              fontSize: 16, fontWeight: FontWeight.w700,
-              color: Color(0xFF17365B))),
-          if (isWork && cell(record,2).isNotEmpty)
-            Padding(padding: const EdgeInsets.only(top: 3),
-              child: Text(cell(record,2), style: const TextStyle(
-                color: Color(0xFF51647A)))),
-          if (isWork && (cell(record,3).isNotEmpty || cell(record,4).isNotEmpty))
-            infoLine('Час роботи', '${cell(record,3)} – ${cell(record,4)}'),
-          if (isOperation && cell(record,1).isNotEmpty)
-            infoLine('Дата', cell(record,1)),
-          if (isOperation && cell(record,4).isNotEmpty)
-            infoLine('Тип', cell(record,4)),
-          if (isOperation && cell(record,3).isNotEmpty)
-            Padding(padding: const EdgeInsets.only(top: 6), child: Text(
-              cell(record,3), style: TextStyle(fontSize: 21,
-                fontWeight: FontWeight.bold,
-                color: cell(record,4)=='Витрати'
-                  ? const Color(0xFFAD3C32) : const Color(0xFF176B4D)))),
-          if (canWriteTest && editableTab &&
-                !<String>{'Закупівельники', 'Довідники'}.contains(tab))
-            Align(alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: busy ? null : () => openRecordEditor(record),
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                label: const Text('Редагувати'),
-              )),
-          for (var i=0; i<record.length; i++)
-            if (cell(record,i).isNotEmpty &&
-                i != titleColumn &&
-                !(isWork && (i==0 || i==2 || i==3 || i==4)) &&
-                !(isOperation && (i==1 || i==3 || i==4)) &&
-                !(isWorker && i==5) &&
-                !(isSite && i==4))
-              if (isCalculation) ...[
-                if (i>0 && (i-1)%6==0)
-                  Padding(padding: const EdgeInsets.only(top: 13, bottom: 3),
-                    child: Text(sections[(i-1)~/6],
-                      style: const TextStyle(fontWeight: FontWeight.bold,
-                        color: Color(0xFF17365B)))),
-                infoLine(columnLabel(i), cell(record,i)),
-              ] else
-                infoLine(columnLabel(i), cell(record,i)),
-        ]),
-      ),
+      color:titleStyle.background,
+      surfaceTintColor:Colors.transparent,
+      margin:const EdgeInsets.only(bottom:9),
+      child:Padding(padding:const EdgeInsets.all(12),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          recordCell(record,titleColumn,display:heading.isEmpty?'Без назви':heading,bold:true,size:16),
+          if(isWork) ...[
+            infoLine(record,0,display:displayFor(0)),
+            infoLine(record,2),
+            if (cell(record,3).isNotEmpty && cell(record,4).isEmpty)
+              const Padding(padding:EdgeInsets.only(top:4,bottom:4),
+                child:Chip(avatar:Icon(Icons.schedule,size:18),
+                  label:Text('Робота триває'))),
+          ],
+          if(isOperation) ...[
+            infoLine(record,1,display:displayFor(1)),
+            infoLine(record,4),
+            infoLine(record,3,display:displayFor(3)),
+            infoLine(record,7),
+          ],
+          for(var i=0;i<record.length;i++)
+            if(i!=titleColumn &&
+              !(isWork && (i==0 || i==2)) &&
+              !(isOperation && (i==1 || i==3 || i==4 || i==7)) &&
+              !(isOperation && i==0 && cell(record,i).isEmpty) &&
+              !(isWorker && i==5) && !(isSite && i==4))
+              infoLine(record,i,display:displayFor(i)),
+          if(canWriteTest && editableTab &&
+            !<String>{'Закупівельники','Довідники'}.contains(tab))
+            Align(alignment:Alignment.centerRight,
+              child:TextButton.icon(onPressed:busy?null:()=>openRecordEditor(record),
+                icon:const Icon(Icons.edit_outlined,size:18),label:const Text('Редагувати'))),
+        ])),
     );
   }
 
   Widget directoriesView() {
-    final categories = <String>{};
-    final sites = <String>{};
-    for (final record in rows) {
-      if (cell(record,0).isNotEmpty) categories.add(cell(record,0));
-      if (cell(record,1).isNotEmpty) sites.add(cell(record,1));
-    }
-    Widget section(String title, Set<String> values) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(4,12,4,8),
-          child: Text('$title (${values.length})',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold,
-              color: Color(0xFF17365B)))),
-        for (final value in values)
-          Card(color: const Color(0xF5FFFFFF),
-            margin: const EdgeInsets.only(bottom: 6),
-            child: Padding(padding: const EdgeInsets.symmetric(
-              horizontal: 14, vertical: 12),
-              child: SizedBox(width: double.infinity,
-                child: Text(value, style: const TextStyle(fontSize: 15))))),
+    Widget section(String title,int column) {
+      final records=rows.where((r)=>cell(r,column).isNotEmpty).toList();
+      return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Padding(padding:const EdgeInsets.fromLTRB(4,12,4,8),
+          child:Text('$title (${records.length})',style:const TextStyle(
+            fontSize:17,fontWeight:FontWeight.bold,color:Color(0xFF17365B)))),
+        for(final row in records)
+          Card(color:styleFor(row,column).background,surfaceTintColor:Colors.transparent,
+            margin:const EdgeInsets.only(bottom:6),
+            child:Padding(padding:const EdgeInsets.all(6),child:recordCell(row,column,size:15))),
       ]);
-    return ListView(children: [
-      section('Категорії', categories),
-      section('Об’єкти', sites),
-    ]);
+    }
+    return ListView(children:[section('Категорії',0),section('Об’єкти',1)]);
   }
 
-  DateTime? recordDate(String raw) {
-    final parts = raw.trim().split('.');
-    if (parts.length == 3) {
-      final d = int.tryParse(parts[0]);
-      final m = int.tryParse(parts[1]);
-      final y = int.tryParse(parts[2]);
-      if (d != null && m != null && y != null) {
-        final result = DateTime(y,m,d);
-        if (result.day==d && result.month==m && result.year==y) return result;
-      }
-    }
-    return DateTime.tryParse(raw);
+  Widget registryView(int statusColumn) {
+    final ordered=activeFirst(rows,statusColumn);
+    return ListView.builder(
+      key:ValueKey('registry-$tab'),
+      itemCount:ordered.length,
+      itemBuilder:(context,i)=>dataCard(ordered[i],i),
+    );
   }
 
   List<List<String>> newestFirst(List<List<String>> source, int dateColumn) {
     final indexed = source.asMap().entries.toList();
     indexed.sort((a,b) {
-      final da = recordDate(cell(a.value,dateColumn));
-      final db = recordDate(cell(b.value,dateColumn));
+      final da = parseRecordDate(cell(a.value,dateColumn));
+      final db = parseRecordDate(cell(b.value,dateColumn));
       if (da != null && db != null) {
         final diff = db.compareTo(da);
         if (diff != 0) return diff;
@@ -340,14 +376,12 @@ class _BudowaAppState extends State<BudowaApp> {
     return indexed.map((entry)=>entry.value).toList();
   }
 
-  Widget operationsView() {
-    final ordered = newestFirst(rows, 1).where(hasVisibleValues).toList();
-    return ListView.builder(
-      key: const ValueKey('operations-newest-first'),
-      itemCount: ordered.length,
-      itemBuilder: (context, index) => dataCard(ordered[index], index),
-    );
-  }
+  Widget operationsView() => OperationsGroupedList(
+    rows: rows,
+    mode: operationsSort,
+    selectedKey: operationsFilterKey,
+    recordBuilder: (record, index) => dataCard(record, index),
+  );
 
   Widget rateHistoryView() {
     final ordered = newestFirst(rows, 1).where(hasVisibleValues).toList();
@@ -358,169 +392,86 @@ class _BudowaAppState extends State<BudowaApp> {
     );
   }
 
-  Widget workHoursView() {
-    final grouped = <String, List<List<String>>>{};
-    for (final record in rows.reversed) {
-      if (!hasVisibleValues(record)) continue;
-      final date = cell(record,0).isEmpty ? 'Без дати' : cell(record,0);
-      grouped.putIfAbsent(date, () => <List<String>>[]).add(record);
-    }
-    DateTime? parseDate(String value) {
-      final parts = value.split('.');
-      if (parts.length != 3) return null;
-      final day = int.tryParse(parts[0]);
-      final month = int.tryParse(parts[1]);
-      final year = int.tryParse(parts[2]);
-      if (day == null || month == null || year == null) return null;
-      final date = DateTime(year,month,day);
-      return date.day==day && date.month==month && date.year==year
-          ? date : null;
-    }
-    final dates = grouped.keys.toList()..sort((a,b) {
-      final da = parseDate(a); final db = parseDate(b);
-      if (da!=null && db!=null) return db.compareTo(da);
-      if (da!=null) return -1;
-      if (db!=null) return 1;
-      return a.compareTo(b);
-    });
-    return ListView.builder(
-      key: const ValueKey('work-hours-by-date'),
-      itemCount: dates.length,
-      itemBuilder: (context,i) {
-        final date = dates[i]; final records = grouped[date]!;
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(padding: const EdgeInsets.fromLTRB(4,12,4,8),
-            child: Row(children: [
-              const Icon(Icons.calendar_today, size: 17,
-                color: Color(0xFF17365B)),
-              const SizedBox(width: 7),
-              Expanded(child: Text(date, style: const TextStyle(
-                fontSize: 17, fontWeight: FontWeight.bold,
-                color: Color(0xFF17365B)))),
-              Text('${records.length} записів'),
-            ])),
-          for (var j=0;j<records.length;j++) dataCard(records[j],j),
-        ]);
-      },
-    );
-  }
+  Widget workHoursView() => WorkHoursGroupedList(
+    rows: rows,
+    mode: workHoursSort,
+    employeeActive:employeeActive,
+    selectedKey: workHoursFilterKey,
+    recordBuilder: (record, index) => dataCard(record, index,
+      showWorkDate: workHoursSort != WorkHoursSort.date),
+  );
 
   Widget calculationByMonthView() {
-    const months = ['Серпень 2026','Вересень 2026','Жовтень 2026',
-      'Листопад 2026','Грудень 2026'];
-    const labels = ['Дні','Години','Нараховано','Аванс',
-      'Виплачено','До виплати'];
-    return ListView(key: const ValueKey('salary-by-month'), children: [
-      for (var month=4; month>=0; month--)
-        if (rows.any((r) => cell(r,0).isNotEmpty &&
-          List.generate(6,(i)=>cell(r,1+month*6+i))
-            .any((v)=>v.isNotEmpty))) ...[
-          Padding(padding: const EdgeInsets.fromLTRB(4,12,4,8),
-            child: Text(months[month],style: const TextStyle(
-              fontSize: 18,fontWeight: FontWeight.bold,
-              color: Color(0xFF17365B)))),
-          for (final employee in rows)
-            if (cell(employee,0).isNotEmpty &&
-              List.generate(6,(i)=>cell(employee,1+month*6+i))
-                .any((v)=>v.isNotEmpty))
-              Card(color: const Color(0xF5FFFFFF),
-                margin: const EdgeInsets.only(bottom: 8),
-                child: Padding(padding: const EdgeInsets.all(13),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(cell(employee,0),style: const TextStyle(
-                        fontSize: 16,fontWeight: FontWeight.bold,
-                        color: Color(0xFF17365B))),
-                      for (var i=0;i<6;i++)
-                        if (cell(employee,1+month*6+i).isNotEmpty)
-                          infoLine(labels[i],cell(employee,1+month*6+i)),
-                    ]))),
+    const months=['Серпень 2026','Вересень 2026','Жовтень 2026','Листопад 2026','Грудень 2026'];
+    const labels=['Дні','Години','Нараховано','Аванс','Виплачено','До виплати'];
+    final ordered=rows.where((r)=>cell(r,0).isNotEmpty).toList()
+      ..sort((a,b){
+        final aa=employeeActive[cell(a,0)]!=false, bb=employeeActive[cell(b,0)]!=false;
+        return aa!=bb ? (aa?-1:1) : compareSortNames(cell(a,0),cell(b,0));
+      });
+    bool hasMonth(List<String> row,int month)=>List.generate(6,(i)=>cell(row,1+month*6+i)).any((v)=>v.isNotEmpty);
+    return ListView(key:const ValueKey('salary-by-month'),children:[
+      for(var month=4;month>=0;month--)
+        if(ordered.any((r)=>hasMonth(r,month))) ...[
+          Padding(padding:const EdgeInsets.fromLTRB(4,12,4,8),
+            child:Text(months[month],style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:Color(0xFF17365B)))),
+          for(final employee in ordered)
+            if(hasMonth(employee,month))
+              Card(color:styleFor(employee,0).background,surfaceTintColor:Colors.transparent,
+                margin:const EdgeInsets.only(bottom:8),
+                child:Padding(padding:const EdgeInsets.all(12),
+                  child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    recordCell(employee,0,bold:true,size:16),
+                    for(var i=0;i<6;i++) infoLine(employee,1+month*6+i,label:labels[i]),
+                  ]))),
         ],
     ]);
   }
 
   Widget financeDashboard() {
-    // Panel is a report layout, not a row-based transaction table.
-    // Preserve spreadsheet errors visibly rather than replacing them with zero.
-    String valueAt(int row, int col) =>
-        row < rows.length && col < rows[row].length ? rows[row][col] : '';
-    Widget metric(String label, String value) => Card(
-      color: const Color(0xF5FFFFFF),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(color: Color(0xFF51647A))),
-          const SizedBox(height: 5),
-          SelectableText(value.isEmpty ? '—' : value,
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold,
-              color: value.contains('#REF!') ? Colors.red.shade800 : const Color(0xFF17365B))),
+    List<String> rowAt(int i)=>i>=0 && i<rows.length ? rows[i] : const <String>[];
+    Widget metric(int i,String fallbackLabel) {
+      final row=rowAt(i);
+      return Card(color:Colors.white,surfaceTintColor:Colors.transparent,
+        child:Padding(padding:const EdgeInsets.all(6),child:Column(
+          crossAxisAlignment:CrossAxisAlignment.start,children:[
+            recordCell(row,1,display:cell(row,1).isEmpty?fallbackLabel:cell(row,1),bold:true),
+            const SizedBox(height:4),
+            recordCell(row,2,display:displayZloty(cell(row,2)),bold:true,size:17),
+          ])));
+    }
+    Widget dashboardCard(List<String> row,List<(String,int)> fields)=>Card(
+      color:styleFor(row,1).background,surfaceTintColor:Colors.transparent,
+      child:Padding(padding:const EdgeInsets.all(12),child:Column(
+        crossAxisAlignment:CrossAxisAlignment.start,children:[
+          recordCell(row,1,bold:true,size:16),
+          for(final pair in fields) infoLine(row,pair.$2,label:pair.$1,display:displayZloty(cell(row,pair.$2))),
+        ])));
+    return ListView(children:[
+      GridView.count(crossAxisCount:2,shrinkWrap:true,
+        physics:const NeverScrollableScrollPhysics(),childAspectRatio:1.65,children:[
+          metric(0,'Надходження'),metric(1,'Витрати'),metric(2,'Баланс'),metric(3,'З/П працівникам'),
         ]),
-      ),
-    );
-    // API starts from row 3 for this tab; row 3 is rows[0].
-    return ListView(children: [
-      GridView.count(
-        crossAxisCount: 2, shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        childAspectRatio: 1.75,
-        children: [
-          metric('Надходження', valueAt(0, 2)),
-          metric('Витрати', valueAt(1, 2)),
-          metric('Баланс', valueAt(2, 2)),
-          metric('З/П працівникам', valueAt(3, 2)),
-        ],
-      ),
-      const Padding(
-        padding: EdgeInsets.symmetric(vertical: 12),
-        child: Text('Баланс за об’єктами',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-      ),
-      // Object totals are in B8:F14 (API rows 5..11). Row 7 is a header.
-      for (var i = 5; i < rows.length && i <= 11; i++)
-        if (valueAt(i, 1).isNotEmpty && valueAt(i, 1) != 'Об’єкт')
-          Card(color: siteColor(valueAt(i, 1)), child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(valueAt(i, 1), style: const TextStyle(fontWeight: FontWeight.bold)),
-              for (final pair in <(String, int)>[
-                ('З/П Загальна', 2), ('Витрати', 3),
-                ('Надходження', 4), ('Баланс', 5)])
-                Padding(padding: const EdgeInsets.only(top: 5),
-                  child: Row(children: [
-                    SizedBox(width: 135, child: Text(pair.$1)),
-                    Expanded(child: SelectableText(valueAt(i, pair.$2))),
-                  ])),
-            ]),
-          )),
-      const Padding(
-        padding: EdgeInsets.symmetric(vertical: 12),
-        child: Text('Закупівельники',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-      ),
-      // The separate buyers table starts at B16:E16 (API row 13).
-      // B=name, C=income, D=expenses, E=balance; never reuse object labels.
-      for (var i = 14; i < rows.length; i++)
-        if (valueAt(i, 1).isNotEmpty && valueAt(i, 1) != 'Закупівельник')
-          Card(color: const Color(0xF5FFFFFF), child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(valueAt(i, 1), style: const TextStyle(fontWeight: FontWeight.bold)),
-              for (final pair in <(String, int)>[
-                ('Надходження', 2), ('Витрати', 3), ('Баланс', 4)])
-                Padding(padding: const EdgeInsets.only(top: 5),
-                  child: Row(children: [
-                    SizedBox(width: 135, child: Text(pair.$1)),
-                    Expanded(child: SelectableText(valueAt(i, pair.$2))),
-                  ])),
-            ]),
-          )),
+      const Padding(padding:EdgeInsets.symmetric(vertical:12),
+        child:Text('Баланс за об’єктами',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),
+      for(var i=5;i<rows.length && i<=11;i++)
+        if(cell(rows[i],1).isNotEmpty && cell(rows[i],1)!='Об’єкт')
+          dashboardCard(rows[i],const [('З/П Загальна',2),('Витрати',3),('Надходження',4),('Баланс',5)]),
+      const Padding(padding:EdgeInsets.symmetric(vertical:12),
+        child:Text('Закупівельники',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),
+      for(var i=14;i<rows.length && i<=20;i++)
+        if(cell(rows[i],1).isNotEmpty && cell(rows[i],1)!='Закупівельник')
+          dashboardCard(rows[i],const [('Надходження',2),('Витрати',3),('Баланс',4)]),
     ]);
   }
 
   Future<Map<String, dynamic>> request(Map<String, dynamic> payload, String idToken) async {
     if (apiUrl.isEmpty) throw Exception('Не задано APPS_SCRIPT_URL');
     final uri = Uri.parse(apiUrl);
-    if (uri.scheme != 'https') throw Exception('Потрібен HTTPS');
+    if (uri.scheme != 'https' || uri.host != 'script.google.com' ||
+        !uri.path.startsWith('/macros/s/') || !uri.path.endsWith('/exec')) {
+      throw Exception('Некоректна адреса Google Apps Script');
+    }
     // Apps Script ContentService returns a 302 after POST. Dart does not
     // automatically follow 302 redirects for POST, so fetch the response
     // from Google's one-time content URL using GET (without the ID token).
@@ -560,7 +511,10 @@ class _BudowaAppState extends State<BudowaApp> {
         throw Exception('Некоректна відповідь API');
       }
       if (decoded['ok'] != true) {
-        if (decoded['error'] == 'ADMIN_PIN_REQUIRED') adminSession = null;
+        if (decoded['error'] == 'ADMIN_PIN_REQUIRED') {
+          adminSession = null;
+          if (mounted) setState(() => canWriteTest = false);
+        }
         throw Exception('${decoded['error'] ?? 'API_ERROR'}');
       }
       return decoded;
@@ -588,10 +542,13 @@ class _BudowaAppState extends State<BudowaApp> {
       var result = await request({'action': 'health'}, idToken);
       if (!mounted) return;
       var health = ApiHealthStatus.fromResponse(result);
+      if (health.dataSource != 'BG TEST Android API') {
+        throw Exception('Не підтверджено TEST-джерело. Доступ заблоковано.');
+      }
       if (health.role == 'admin') {
         // A Google account alone must not grant admin access.
         if (result['adminPinRequired'] != true) {
-          throw Exception('Сервер v0.6 із паролями адміністраторів ще не налаштовано.');
+          throw Exception('Сервер із PIN адміністраторів ще не налаштовано.');
         }
         final verified = await navigation.push<bool>(AdminPinScreen(
           adminEmail: signed.email,
@@ -653,6 +610,23 @@ class _BudowaAppState extends State<BudowaApp> {
       final currentAuth = await currentAccount.authentication;
       final freshToken = currentAuth.idToken;
       if (freshToken == null) throw Exception('Не вдалося оновити Google ID Token. Увійдіть повторно.');
+      final healthResponse = await request({'action':'health'},freshToken);
+      final refreshed = ApiHealthStatus.fromResponse(healthResponse);
+      if (!mounted || account != currentAccount || book != selectedBook ||
+          tab != selectedTab) return;
+      if (refreshed.role != role || refreshed.dataSource != 'BG TEST Android API') {
+        setState(() => canWriteTest = false);
+        throw Exception('Права доступу змінено. Увійдіть повторно.');
+      }
+      setState(() {
+        canWriteTest = refreshed.canWriteTest;
+        apiVersion = refreshed.version;
+        apiDataSource = refreshed.dataSource;
+      });
+      if (role == 'admin' && healthResponse['adminPinVerified'] != true) {
+        adminSession = null;
+        throw Exception('Сесію адміністратора завершено. Вийдіть і увійдіть із PIN.');
+      }
       // Read every record, including those after fully empty page blocks.
       // v0.5 optionally tells us the last meaningful source row, reducing
       // requests without losing the original physical row numbers.
@@ -662,16 +636,22 @@ class _BudowaAppState extends State<BudowaApp> {
           ? 3 : selectedTab == 'Розрахунок' ? 5 : 4;
       final parsed = <List<String>>[];
       final rowNumbers = <int>[];
+      final loadedStyles=SheetCellStyles();
+      var allPagesStyled=true;
       var reachedEnd = false;
       int? lastDataRow;
+      var palette = presentation;
       for (var page = 0; page < maxPages; page++) {
         if (!mounted || account != currentAccount ||
             book != selectedBook || tab != selectedTab) return;
         final result = await request({
           'action': 'read', 'book': selectedBook, 'tab': selectedTab,
           'start': startRow, 'limit': pageSize,
-          if (page == 0 && (apiVersion == '0.5' || apiVersion == '0.6')) 'includeMeta': true,
+          if (page == 0 && (apiVersion == '0.5' || apiVersion == '0.6' || apiVersion == '0.7' || apiVersion == '0.8')) 'includeMeta': true,
+          if (page == 0) 'includePresentation': true,
+          'includeCellStyles': true,
         }, freshToken);
+        if (page == 0) palette = SheetPresentation.fromResponse(result);
         if (page == 0 && result['lastDataRow'] is int) {
           lastDataRow = result['lastDataRow'] as int;
         }
@@ -690,6 +670,7 @@ class _BudowaAppState extends State<BudowaApp> {
           reachedEnd = true;
           break;
         }
+        if(!loadedStyles.addPage(portion,result['cellStyles'])) allPagesStyled=false;
         parsed.addAll(portion);
         for (var i = 0; i < portion.length; i++) {
           rowNumbers.add(startRow + i);
@@ -707,8 +688,44 @@ class _BudowaAppState extends State<BudowaApp> {
           'Досягнуто межі 10000 рядків. Дані неповні — '
           'потрібне збільшення ліміту.');
       }
+      final activeMap=<String,bool>{};
+      final workerColors=<String,Color>{};
+      if(selectedBook=='hours') {
+        var workers=parsed;
+        var workerStyles=loadedStyles;
+        if(selectedTab!='Працівники') {
+          final response=await request({'action':'read','book':'hours','tab':'Працівники',
+            'start':4,'limit':50,'includeCellStyles':true},freshToken);
+          final raw=response['rows'];
+          if(raw is List && raw.every((r)=>r is List)) {
+            workers=raw.map<List<String>>((r)=>(r as List).map<String>((v)=>v==null?'':'$v').toList()).toList();
+            workerStyles=SheetCellStyles.fromPage(workers,response['cellStyles']);
+          } else { workers=[]; workerStyles=SheetCellStyles(); }
+        }
+        for(final worker in workers) {
+          final name=cell(worker,0);
+          if(name.isEmpty) continue;
+          activeMap[name]=cell(worker,3)=='Так';
+          workerColors[name]=workerStyles.at(worker,0)?.background ??
+            fallbackCellStyle('hours','Працівники',worker,0,palette).background;
+        }
+      }
       if (mounted && account == currentAccount && book == selectedBook && tab == selectedTab) {
-        setState(() { token = freshToken; rows = parsed; sheetRowNumbers = rowNumbers; });
+        setState(() {
+          token = freshToken; rows = parsed; sheetRowNumbers = rowNumbers; presentation = palette;
+          cellStyles=loadedStyles; exactCellStyles=allPagesStyled;
+          employeeActive=activeMap; employeeColors=workerColors;
+          if (selectedBook == 'hours' && selectedTab == 'Робочі години' &&
+              workHoursFilterKey != null &&
+              !workHoursFilterKeys(parsed, workHoursSort).contains(workHoursFilterKey)) {
+            workHoursFilterKey = null;
+          }
+          if (selectedBook == 'finance' && selectedTab == 'Операції' &&
+              operationsFilterKey != null &&
+              !operationsFilterKeys(parsed, operationsSort).contains(operationsFilterKey)) {
+            operationsFilterKey = null;
+          }
+        });
       }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
@@ -743,13 +760,36 @@ class _BudowaAppState extends State<BudowaApp> {
     }
   }
 
+  Future<void> openAuditHistory() async {
+    final signed = account;
+    if (role != 'owner' || signed == null || (apiVersion != '0.7' && apiVersion != '0.8')) return;
+    await navigation.push<void>(AuditHistoryScreen(loadPage: (selectedBook, cursor) async {
+      if (account != signed || role != 'owner') {
+        throw Exception('Потрібно увійти як власник.');
+      }
+      final freshToken = (await signed.authentication).idToken;
+      if (freshToken == null) throw Exception('Не вдалося оновити авторизацію.');
+      return request({
+        'action': 'history',
+        'book': selectedBook,
+        'tab': selectedBook == 'hours' ? 'Робочі години' : 'Операції',
+        'includeDetails': true,
+        if (cursor != null) 'beforeRow': cursor,
+      }, freshToken);
+    }));
+  }
+
   Future<void> logout() async {
     adminSession = null;
     if (mounted) setState(() {
       account = null; token = null; role = null;
       apiVersion = null; apiDataSource = null;
-      rows = []; sheetRowNumbers = [];
+      rows = []; sheetRowNumbers = []; cellStyles=SheetCellStyles(); employeeActive={}; employeeColors={}; exactCellStyles=false;
       canWriteTest = false; error = null;
+      workHoursSort = WorkHoursSort.date;
+      workHoursFilterKey = null;
+      operationsSort = OperationsSort.date;
+      operationsFilterKey = null;
     });
     await google.signOut();
   }
@@ -778,6 +818,9 @@ class _BudowaAppState extends State<BudowaApp> {
             )
           : Scaffold(
         appBar: AppBar(title: const Text('BUDOWA GROUP — TEST'), actions: [
+          if (loggedIn && role == 'owner' && (apiVersion == '0.7' || apiVersion == '0.8'))
+            IconButton(onPressed: busy ? null : openAuditHistory,
+              icon: const Icon(Icons.history), tooltip: 'Історія дій'),
           if (loggedIn) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Вийти')
         ]),
         body: Container(
@@ -841,7 +884,9 @@ class _BudowaAppState extends State<BudowaApp> {
                           setState(() {
                             book = v;
                             tab = v == 'hours' ? 'Робочі години' : 'Операції';
-                            rows = [];
+                            rows = []; sheetRowNumbers = []; cellStyles=SheetCellStyles(); employeeActive={}; employeeColors={}; exactCellStyles=false;
+                            workHoursFilterKey = null;
+                            operationsFilterKey = null;
                           });
                           load();
                         },
@@ -862,28 +907,77 @@ class _BudowaAppState extends State<BudowaApp> {
                           DropdownMenuItem(value: t, child: Text(t))).toList(),
                         onChanged: busy ? null : (v) {
                           if (v == null || v == tab) return;
-                          setState(() { tab = v; rows = []; });
+                          setState(() {
+                            tab = v; rows = []; sheetRowNumbers = []; cellStyles=SheetCellStyles(); employeeActive={}; employeeColors={}; exactCellStyles=false;
+                            workHoursFilterKey = null;
+                            operationsFilterKey = null;
+                          });
                           load();
                         },
                       ),
                       const SizedBox(height: 8),
+                      if (book == 'hours' && tab == 'Робочі години') ...[
+                        WorkHoursSortSelector(
+                          value: workHoursSort,
+                          onChanged: busy ? null : (mode) {
+                            if (mode != workHoursSort) {
+                              setState(() {
+                                workHoursSort = mode;
+                                workHoursFilterKey = null;
+                              });
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        WorkHoursFilterSelector(
+                          rows: rows,
+                          mode: workHoursSort,
+                          employeeActive:employeeActive,
+                          choiceColor:workHoursSort==WorkHoursSort.project?siteColor:
+                            workHoursSort==WorkHoursSort.worker?(name)=>employeeColors[name]??Colors.white:null,
+                          selectedKey: workHoursFilterKey,
+                          onChanged: busy ? null : (key) =>
+                            setState(() => workHoursFilterKey = key),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      if (book == 'finance' && tab == 'Операції') ...[
+                        OperationsSortSelector(
+                          value: operationsSort,
+                          onChanged: busy ? null : (mode) {
+                            if (mode != operationsSort) {
+                              setState(() {
+                                operationsSort = mode;
+                                operationsFilterKey = null;
+                              });
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        if (operationsSort.supportsFilter) ...[
+                          OperationsFilterSelector(
+                            rows: rows,
+                            mode: operationsSort,
+                            choiceColor:(name)=>presentation.financeColor(operationsSort.column,name),
+                            selectedKey: operationsFilterKey,
+                            onChanged: busy ? null : (key) =>
+                              setState(() => operationsFilterKey = key),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ],
                       Row(children: [
                         Expanded(child: OutlinedButton.icon(
                           onPressed: busy ? null : load,
                           icon: const Icon(Icons.refresh, size: 18),
                           label: const Text('Оновити'),
                         )),
-                        if (book == 'hours' || book == 'finance') ...[
+                        if (editableTab) ...[
                           const SizedBox(width: 8),
                           Expanded(child: OutlinedButton.icon(
                             onPressed: busy ? null : canWriteTest && editableTab
                               ? () => openRecordEditor()
-                              : () => navigation.push<void>(
-                                  book == 'finance'
-                                    ? FinanceTabDraftForm(tab: tab)
-                                    : tab == 'Робочі години'
-                                      ? const HoursEntryForm()
-                                      : HoursTabDraftForm(tab: tab)),
+                              : openLocalDraft,
                             icon: Icon(canWriteTest && editableTab
                               ? Icons.add_circle_outline : Icons.edit_note, size: 18),
                             label: Text(canWriteTest && editableTab ? 'Додати' : 'Чернетка'),
@@ -897,6 +991,9 @@ class _BudowaAppState extends State<BudowaApp> {
                           : 'TEST • Лише читання. Запис на сервері вимкнено.',
                           style: const TextStyle(color: Color(0xFF9A4500), fontSize: 12)),
                       ),
+                      if (!busy && rows.isNotEmpty && !exactCellStyles)
+                        const Text('Кольори: перевірена схема оригіналів; точна синхронізація клітинок очікує оновлення API.',
+                          style: TextStyle(fontSize:11,color:Color(0xFF9A4500))),
                       if (busy) const LinearProgressIndicator(),
                       const SizedBox(height: 4),
                       Expanded(
@@ -918,6 +1015,10 @@ class _BudowaAppState extends State<BudowaApp> {
                             ? operationsView()
                             : book == 'hours' && tab == 'Історія ставок'
                             ? rateHistoryView()
+                            : book == 'hours' && tab == 'Працівники'
+                            ? registryView(3)
+                            : book == 'hours' && tab == 'Обʼєкти'
+                            ? registryView(2)
                             : ListView.builder(
                               key: ValueKey('records-$book-$tab'),
                               itemCount: rows.length,

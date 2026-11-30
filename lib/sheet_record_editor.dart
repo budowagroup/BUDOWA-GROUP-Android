@@ -1,3 +1,4 @@
+import 'cell_presentation.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 
@@ -17,10 +18,10 @@ List<TestField> testFields(String book, String tab) {
         TestField(1,'Працівник',required:true),
         TestField(2,'Об’єкт',required:true),
         TestField(3,'Початок',kind:'time',required:true),
-        TestField(4,'Кінець',kind:'time',required:true),
         TestField(5,'Перерва (год)',kind:'number'),
+        TestField(4,'Кінець',kind:'time'),
         TestField(9,'Аванс (zł)',kind:'number'),
-        TestField(10,'Місяць роботи'),
+        TestField(10,'Місяць авансу'),
         TestField(11,'Оплата (zł)',kind:'number'),
         TestField(12,'Місяць оплати'),
         TestField(14,'Примітка')];
@@ -75,35 +76,106 @@ int? sourceSheetRowForRecord(
   return sheetRowNumbers[index];
 }
 
+/// Normalize only valid decimal text and recognized grouping, never strip
+/// arbitrary letters from an invalid amount.
 String testNumber(String source) {
-  var s=source.replaceAll(RegExp(r'[^0-9,.\-]'),'');
-  if (s.contains('.') && s.contains(',')) {
-    s=s.lastIndexOf('.')>s.lastIndexOf(',')
-      ? s.replaceAll(',','')
-      : s.replaceAll('.','').replaceAll(',','.');
-  } else if (s.contains(',')) {
-    s=s.replaceAll(',','.');
+  var s = source.trim().replaceAll(RegExp('[\\u00a0\\u202f]'), ' ');
+  s = s.replaceFirst(RegExp(r'\s*zł$', caseSensitive: false), '').trim();
+  if (s.isEmpty) return s;
+  if (RegExp(r'^-?\d{1,3}( \d{3})+([.,]\d+)?$').hasMatch(s)) {
+    s = s.replaceAll(' ', '');
   }
-  return s;
+  if (RegExp(r'^-?\d{1,3}(,\d{3})+\.\d+$').hasMatch(s)) {
+    return s.replaceAll(',', '');
+  }
+  if (RegExp(r'^-?\d{1,3}(\.\d{3})+,\d+$').hasMatch(s)) {
+    return s.replaceAll('.', '').replaceAll(',', '.');
+  }
+  if (RegExp(r'^-?\d+([.,]\d+)?$').hasMatch(s)) {
+    return s.replaceAll(',', '.');
+  }
+  return 'INVALID_AMOUNT';
 }
+
+/// UI-only Polish currency formatting; never alter source values or errors.
+String displayZloty(String source) {
+  final number = double.tryParse(testNumber(source));
+  if (number == null || !number.isFinite || number.abs() >= 1e15) return source;
+  final parts = number.abs().toStringAsFixed(2).split('.');
+  final digits = parts[0];
+  final grouped = <String>[];
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) grouped.add(' ');
+    grouped.add(digits[i]);
+  }
+  return "${number < 0 ? '-' : ''}${grouped.join()},${parts[1]} zł";
+}
+
+/// Preserve a historical reference on UPDATE only. New records use current
+/// dropdown values; the server independently rejects changed invalid values.
+Map<int, List<String>> retainOriginalReferences(
+    String book, String tab, Map<int, List<String>> options, List<String>? original) {
+  if (original == null) return options;
+  final columns = book == 'hours' && tab == 'Робочі години' ? [1, 2]
+      : book == 'hours' && tab == 'Історія ставок' ? [0]
+      : book == 'finance' && tab == 'Операції' ? [2, 6, 7] : <int>[];
+  final result = Map<int, List<String>>.from(options);
+  for (final column in columns) {
+    if (column >= original.length || !result.containsKey(column)) continue;
+    final previous = original[column].trim();
+    if (previous.isNotEmpty && !result[column]!.contains(previous)) {
+      result[column] = [...result[column]!, previous];
+    }
+  }
+  return result;
+}
+/// Parse only real calendar dates, accepting the sheet and API date formats.
+DateTime? parseRecordDate(String raw) {
+  final value = raw.trim();
+  final dotted = RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$').firstMatch(value);
+  final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
+  if (dotted == null && iso == null) return null;
+  final year = int.parse(dotted != null ? dotted[3]! : iso![1]!);
+  final month = int.parse(dotted != null ? dotted[2]! : iso![2]!);
+  final day = int.parse(dotted != null ? dotted[1]! : iso![3]!);
+  final date = DateTime(year, month, day);
+  return date.year == year && date.month == month && date.day == day ? date : null;
+}
+
+String formatRecordDate(DateTime date) =>
+    '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year.toString().padLeft(4, '0')}';
+
+String displayRecordDate(String raw) {
+  final date = parseRecordDate(raw);
+  return date == null ? raw : formatRecordDate(date);
+}
+
+String recordDateForApi(String raw) {
+  final date = parseRecordDate(raw);
+  if (date == null) return raw; // validation runs before submission
+  return '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+}
+
 String testInitial(TestField field,String raw) {
   final v=raw.trim();
   if (field.kind=='number'||field.kind=='positive') return testNumber(v);
-  if (field.kind=='date') {
-    final m=RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$').firstMatch(v);
-    if(m!=null) return '${m[3]}-${m[2]!.padLeft(2,'0')}-${m[1]!.padLeft(2,'0')}';
-  }
+  if (field.kind=='date') return displayRecordDate(v);
   return v;
 }
 
 class SheetRecordEditor extends StatefulWidget {
   final String book,tab;
   final int? sheetRow;
+  final bool canWriteOpenWorkHours;
   final List<String>? original;
   final Map<int,List<String>> options;
+  final Color Function(String)? objectColor;
+  final Color Function(int,String)? referenceColor;
+  final Color Function(String)? employeeColor;
+  final SheetCellStyle Function(int)? originalStyle;
   final Future<void> Function(Map<String,String> values,String requestId) onSave;
   const SheetRecordEditor({super.key,required this.book,required this.tab,
-    required this.onSave,this.sheetRow,this.original,this.options=const {}});
+    required this.onSave,this.canWriteOpenWorkHours=false,this.sheetRow,this.original,this.options=const {},this.objectColor,this.referenceColor,this.employeeColor,this.originalStyle});
   @override
   State<SheetRecordEditor> createState()=>_SheetRecordEditorState();
 }
@@ -145,11 +217,11 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
       if(n==null||!n.isFinite||n<0||(f.kind=='positive'&&n==0))return 'Некоректна сума';
     }
     if(f.kind=='date'){
-      final match=RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(s);
-      final d=DateTime.tryParse(s);
+      final match=RegExp(r'^\d{2}\.\d{2}\.\d{4}$').hasMatch(s);
+      final d=parseRecordDate(s);
       if(!match||d==null||d.year<2020||d.year>2100||
-        '${d.year}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}'!=s)
-        return 'Дата РРРР-ММ-ДД';
+        (widget.book=='hours' && d.isBefore(DateTime(2026,8,17))))
+        return 'Дата ДД.ММ.РРРР';
     }
     if(f.kind=='time'&&!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(s))
       return 'Час ГГ:ХХ';
@@ -169,11 +241,15 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
 
   Future<void> pick(TestField f)async{
     if(f.kind=='date'){
+      final first=widget.book=='hours'?DateTime(2026,8,17):DateTime(2020);
+      final last=DateTime(2100,12,31);
+      var initial=parseRecordDate(controllers[f.column]!.text)??DateTime.now();
+      if(initial.isBefore(first)) initial=first;
+      if(initial.isAfter(last)) initial=last;
       final chosen=await showDatePicker(context:context,
-        initialDate:DateTime.tryParse(controllers[f.column]!.text)??DateTime.now(),
-        firstDate:DateTime(2020),lastDate:DateTime(2100));
-      if(chosen!=null)controllers[f.column]!.text=
-        '${chosen.year}-${chosen.month.toString().padLeft(2,'0')}-${chosen.day.toString().padLeft(2,'0')}';
+        initialDate:initial,firstDate:first,lastDate:last,
+        initialEntryMode:DatePickerEntryMode.calendarOnly);
+      if(chosen!=null&&mounted)controllers[f.column]!.text=formatRecordDate(chosen);
     } else {
       final p=controllers[f.column]!.text.split(':');
       final h=int.tryParse(p.first);
@@ -197,6 +273,18 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
     if (s.contains('MISSING_FORMULA_ROW')) {
       return 'Для нового запису не підготовлені розрахункові формули. Дані не змінено.';
     }
+    if (s.contains('REQUEST_ID_CONFLICT')) {
+      return 'Запит уже використовувався з іншими даними. Закрийте форму, оновіть TEST-таблицю та перевірте запис.';
+    }
+    if (s.contains('ADMIN_PIN_REQUIRED')) {
+      return 'Сесія адміністратора завершена. Вийдіть і повторно увійдіть із PIN.';
+    }
+    if (s.contains('DASHBOARD_CAPACITY')) {
+      return 'Панель TEST має місце для 7 активних об’єктів. Спочатку розширте розрахунки в таблиці.';
+    }
+    if (s.contains('SHEET_FULL')) {
+      return 'Підготовлений діапазон TEST-таблиці заповнено. Зверніться до власника.';
+    }
     if (s.contains('REQUEST_ALREADY_STARTED')) {
       return 'Попередній запит ще не завершився. Перевірте TEST-таблицю перед повтором.';
     }
@@ -215,15 +303,38 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
 
   Future<void> save()async{
     if(saving||!formKey.currentState!.validate())return;
-    if(widget.tab=='Робочі години' &&
-      controllers[3]!.text==controllers[4]!.text){
-      setState(()=>error='Початок і кінець роботи мають відрізнятися');
-      return;
+    if (widget.tab=='Робочі години') {
+      final end=controllers[4]!.text.trim();
+      final pause=double.tryParse(testNumber(controllers[5]!.text))??0;
+      if (pause>=24) {
+        setState(()=>error='Перерва має бути меншою за 24 години');return;
+      }
+      if (end.isEmpty && !widget.canWriteOpenWorkHours) {
+        setState(()=>error='Для збереження початку без кінця оновіть API TEST.');return;
+      }
+      if (end.isNotEmpty) {
+        final a=controllers[3]!.text.trim().split(':').map(int.parse).toList();
+        final b=end.split(':').map(int.parse).toList();
+        final duration=(b[0]*60+b[1]-a[0]*60-a[1]+1440)%1440;
+        if(duration==0){
+          setState(()=>error='Початок і кінець роботи мають відрізнятися');return;
+        }
+        if(pause*60>=duration){
+          setState(()=>error='Перерва має бути меншою за робочий час');return;
+        }
+      }
+      for (final pair in const [(9,10),(11,12)]) {
+        final amount=double.tryParse(testNumber(controllers[pair.$1]!.text))??0;
+        if(amount>0 && controllers[pair.$2]!.text.trim().isEmpty){
+          setState(()=>error='Оберіть місяць авансу або оплати'); return;
+        }
+      }
     }
     final values=<String,String>{
       for(final f in fields) '${f.column}':
         f.kind=='number'||f.kind=='positive'
           ? testNumber(controllers[f.column]!.text.trim())
+          : f.kind=='date' ? recordDateForApi(controllers[f.column]!.text.trim())
           : controllers[f.column]!.text.trim()
     };
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
@@ -247,11 +358,62 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
     }
   }
 
+  List<String> fieldChoices(TestField f) {
+    if (widget.options.containsKey(f.column)) {
+      return [if (!f.required) '', ...widget.options[f.column]!];
+    }
+    return f.kind == 'active' ? const ['Так','Ні'] : const ['Надходження','Витрати'];
+  }
+
+  Color? choiceColor(TestField f,String value) {
+    if(value.isEmpty) return null;
+    if(f.kind=='active') return value=='Ні'
+      ? (widget.tab=='Обʼєкти'?const Color(0xFF9EC4E8):const Color(0xFFE06666))
+      : const Color(0xFFFFF8E0);
+    if(widget.book=='finance' && widget.tab=='Операції' && const [2,4,6,7].contains(f.column))
+      return widget.referenceColor?.call(f.column,value) ??
+        (f.kind=='operation' && value=='Надходження' ? const Color(0xFFD9EAD3) :
+         f.column==7 ? widget.objectColor?.call(value) : Colors.white);
+    if(widget.book=='hours' && widget.tab=='Робочі години') {
+      if(f.column==1) return widget.employeeColor?.call(value);
+      if(f.column==2) return widget.objectColor?.call(value);
+      if(f.column==10 || f.column==12) return widget.objectColor?.call(controllers[2]!.text);
+    }
+    if(widget.tab=='Історія ставок' && f.column==0) return widget.employeeColor?.call(value);
+    return null;
+  }
+  Color? inputColor(TestField f) {
+    if(widget.tab=='Робочі години' && const [2,9,10,11,12].contains(f.column))
+      return widget.objectColor?.call(controllers[2]?.text??'');
+    if(widget.tab=='Операції') {
+      if(f.column==7) return widget.objectColor?.call(controllers[7]?.text??'');
+      if(controllers[4]?.text=='Надходження') return widget.referenceColor?.call(4,'Надходження')??const Color(0xFFD9EAD3);
+      if(f.column==3) return const Color(0xFFFFF2CC);
+      return Colors.white;
+    }
+    if(widget.tab=='Працівники') return controllers[3]?.text=='Ні'?const Color(0xFFE06666):const Color(0xFFFFF8E0);
+    if(widget.tab=='Обʼєкти' && controllers[2]?.text=='Ні') return const Color(0xFF9EC4E8);
+    return widget.originalStyle?.call(f.column).background;
+  }
+  Widget choiceLabel(TestField f, String value) {
+    final color=choiceColor(f,value);
+    return Row(children: [
+      if (color != null) ...[
+        Container(width:20,height:20,decoration:BoxDecoration(
+          color:color,border:Border.all(color:Colors.black26),borderRadius:BorderRadius.circular(4))),
+        const SizedBox(width:8),
+      ],
+      Expanded(child:Text(value.isEmpty?'Не вибрано':value,overflow:TextOverflow.ellipsis)),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(widget.sheetRow==null?'Додати — TEST':'Редагувати — TEST')),
     body:Form(key:formKey,child:ListView(padding:const EdgeInsets.all(16),children:[
       Text('TEST • ${widget.tab}',style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
+      if(widget.tab=='Робочі години')const Padding(padding:EdgeInsets.only(top:8),
+        child:Text('Запишіть початок роботи. Перерву та кінець можна додати пізніше через «Редагувати».')),
       if(widget.tab=='Працівники')const Padding(padding:EdgeInsets.only(top:8),
         child:Text('Ставка розраховується з «Історії ставок» і тут не редагується.')),
       if(widget.tab=='Закупівельники')const Padding(padding:EdgeInsets.only(top:8),
@@ -267,35 +429,32 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
       ...fields.map((f)=>Padding(padding:const EdgeInsets.only(bottom:12),
         child:(f.kind=='active'||f.kind=='operation'||widget.options.containsKey(f.column))
           ? DropdownButtonFormField<String>(
-              initialValue:(
-                widget.options.containsKey(f.column)
-                  ? widget.options[f.column]!
-                  : (f.kind=='active'?const ['Так','Ні']:const ['Надходження','Витрати'])
-              ).contains(controllers[f.column]!.text)
+              initialValue:fieldChoices(f).contains(controllers[f.column]!.text)
                   ? controllers[f.column]!.text : null,
               isExpanded:true,
               decoration:InputDecoration(
                 labelText:f.name,
+                filled:inputColor(f)!=null,fillColor:inputColor(f),
                 border:const OutlineInputBorder(),
                 helperText:widget.options.containsKey(f.column)
                     ? 'Дані з відповідного довідника Google Sheets' : null,
               ),
-              items:(
-                widget.options.containsKey(f.column)
-                  ? widget.options[f.column]!
-                  : (f.kind=='active'?const ['Так','Ні']:const ['Надходження','Витрати'])
-              ).map((s)=>DropdownMenuItem(value:s,child:Text(s,
-                  overflow:TextOverflow.ellipsis))).toList(),
+              items:fieldChoices(f).map((s)=>DropdownMenuItem(
+                value:s,child:choiceLabel(f,s))).toList(),
               onChanged:saving||isLockedName(f)?null:
-                (v){controllers[f.column]!.text=v??'';},
+                (v){setState(()=>controllers[f.column]!.text=v??'');},
               validator:(v)=>check(f,v??controllers[f.column]!.text))
           :TextFormField(
               controller:controllers[f.column],enabled:!saving && !isLockedName(f),
               keyboardType:f.kind=='number'||f.kind=='positive'
                 ?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,
               decoration:InputDecoration(labelText:f.name,border:const OutlineInputBorder(),
+                filled:inputColor(f)!=null,fillColor:inputColor(f),
+                hintText:f.kind=='date'?'ДД.ММ.РРРР':null,
                 helperText:f.column==5&&widget.tab=='Робочі години'
-                  ?'Перерва в годинах (0,5 = 30 хв)':null,
+                  ?'Перерва в годинах (0,5 = 30 хв)'
+                  :f.column==4&&widget.tab=='Робочі години'
+                    ?'Залиште порожнім, якщо робота триває':null,
                 suffixIcon:f.kind=='date'||f.kind=='time'
                   ?IconButton(icon:Icon(f.kind=='date'?Icons.calendar_month:Icons.schedule),
                     onPressed:()=>pick(f)):null),
