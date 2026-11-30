@@ -324,4 +324,39 @@ test('historical update never re-writes an unchanged reference with strict valid
   assert.equal(result.rowNumber,4);
   assert.equal(hours.cell(4,15).value,'Strict historical edit');
 });
+test('start, optional break and finish are three audited writes to the same TEST row',()=>{
+  const row=5;
+  for(const col of [7,8,9,14]) hours.cell(row,col).formula='=CALCULATE_'+col+'()';
+  const base={'0':'2026-11-30','3':'07:30','4':'','5':'','9':'','10':'','11':'','12':'','14':'TEST staged shift'};
+  const request={...hoursCreate,values:hoursValues(base),requestId:'stagedShiftStart0001'};
+  const created=ctx.bgWrite_(request,'owner@example.com','owner');
+  assert.equal(created.rowNumber,row);
+  assert.equal(hours.cell(row,4).value,450/1440);
+  assert.equal(hours.cell(row,5).value,'');
+  assert.equal(hours.cell(row,6).value,'');
+  const expected=()=>Object.fromEntries([0,1,2,3,4,5,9,10,11,12,14].map(col=>[String(col),String(hours.cell(row,col+1).value)]));
+  const update=(id,overrides)=>ctx.bgWrite_({...request,action:'update',rowNumber:row,requestId:id,expected:expected(),values:hoursValues({...base,...overrides})},'admin@example.com','admin');
+  assert.equal(update('stagedShiftBreak0002',{'5':'0.5'}).rowNumber,row);
+  assert.equal(hours.cell(row,5).value,'');
+  assert.equal(hours.cell(row,6).value,0.5);
+  assert.equal(update('stagedShiftFinish0003',{'5':'0.5','4':'16:00'}).rowNumber,row);
+  assert.equal(hours.cell(row,5).value,16/24);
+  assert.equal(hours.cell(row+1,1).value,'');
+  for(const col of [7,8,9,14]) assert.equal(hours.cell(row,col).formula,'=CALCULATE_'+col+'()');
+  const events=ctx.bgHistoryEvents_({book:'hours',tab:'Робочі години'}).events.filter(e=>e.rowNumber===row);
+  assert.equal(events.length,3);
+  assert.deepEqual(Array.from(events,e=>e.action),['update','update','create']);
+  assert.ok(events.every(e=>e.status==='DONE'&&e.actor&&e.time));
+});
+test('staged shifts still require start, reject invalid end and unrealistic breaks',()=>{
+  for(const [values,code] of [
+    [{'3':'','4':''},'REQUIRED_FIELD'],
+    [{'4':'25:00'},'INVALID_TIME'],
+    [{'4':'08:00'},'INVALID_HOURS'],
+    [{'4':'08:30','5':'0.5'},'INVALID_BREAK'],
+    [{'4':'','5':'24'},'INVALID_BREAK'],
+    [{'4':'','5':'-1'},'INVALID_NUMBER'],
+  ]) error(()=>ctx.bgWrite_({...hoursCreate,requestId:'stagedShiftInvalid01',values:hoursValues(values)},'owner@example.com','owner'),code);
+});
+
 console.log('Write integration tests passed: '+count);

@@ -11,12 +11,14 @@ class ApiHealthStatus {
   final String version;
   final String dataSource;
   final bool canWriteTest;
+  final bool canWriteOpenWorkHours;
 
   const ApiHealthStatus({
     required this.role,
     required this.version,
     required this.dataSource,
     required this.canWriteTest,
+    this.canWriteOpenWorkHours = false,
   });
 
   factory ApiHealthStatus.fromResponse(Map<String, dynamic> response) {
@@ -57,6 +59,8 @@ class ApiHealthStatus {
       version: version,
       dataSource: dataSource,
       canWriteTest: canWrite,
+      canWriteOpenWorkHours: canWrite && capabilities is Map &&
+          capabilities['openWorkHours'] == true,
     );
   }
 }

@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:budowa_group/api_health_status.dart';
 
 void main() {
+  test('unfinished work hours require explicit server capability and verified TEST access', () {
+    final response = <String,dynamic>{
+      'ok': true, 'role': 'owner', 'version': '0.8',
+      'testBooks': expectedTestBooks, 'dataSource': 'BG TEST Android API',
+      'capabilities': {'write': true, 'create': true, 'update': true},
+    };
+    expect(ApiHealthStatus.fromResponse(response).canWriteOpenWorkHours, isFalse);
+    response['capabilities']['openWorkHours'] = true;
+    expect(ApiHealthStatus.fromResponse(response).canWriteOpenWorkHours, isTrue);
+    response['testBooks'] = {...expectedTestBooks, 'hours': 'other'};
+    expect(ApiHealthStatus.fromResponse(response).canWriteOpenWorkHours, isFalse);
+  });
+
   test('v0.4 health has no write permission or confirmed source', () {
     final health = ApiHealthStatus.fromResponse({
       'ok': true, 'role': 'owner', 'version': '0.4',

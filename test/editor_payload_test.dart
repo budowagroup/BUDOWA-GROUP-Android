@@ -2,6 +2,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:budowa_group/sheet_record_editor.dart';
 
 void main() {
+  test('work-hours start is mandatory and end is optional', () {
+    final fields = testFields('hours', 'Робочі години');
+    expect(fields.singleWhere((f) => f.column == 3).required, isTrue);
+    expect(fields.singleWhere((f) => f.column == 4).required, isFalse);
+    expect(fields.singleWhere((f) => f.column == 5).required, isFalse);
+    expect(fields.indexWhere((f) => f.column == 5),
+        lessThan(fields.indexWhere((f) => f.column == 4)));
+  });
+
   test('Polish and American amounts normalize without accepting garbage', () {
     expect(testNumber('5,089.00'), '5089.00');
     expect(testNumber('84\u00a0603,50 zł'), '84603.50');

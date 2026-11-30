@@ -20,7 +20,7 @@ var BG_TEST = {
   auditName: '_BG_APP_AUDIT',
   tabs: {
     hours: {
-      'Робочі години': {start:4,width:15,editable:[0,1,2,3,4,5,9,10,11,12,14],required:[0,1,2,3,4],key:0,formulas:[6,7,8,13]},
+      'Робочі години': {start:4,width:15,editable:[0,1,2,3,4,5,9,10,11,12,14],required:[0,1,2,3],key:0,formulas:[6,7,8,13]},
       'Розрахунок': {start:5,width:31},
       'Працівники': {start:4,width:6,editable:[0,1,3,4],required:[0,3],key:0,formulas:[2]},
       'Обʼєкти': {start:4,width:5,editable:[0,1,2,3],required:[0,2],key:0},
@@ -65,7 +65,7 @@ function doPost(e) {
         testBooks:{hours:BG_TEST.ids.hours,finance:BG_TEST.ids.finance},
         adminPinRequired:role === 'admin' && !adminVerified,
         adminPinVerified:role === 'admin' && adminVerified,
-        capabilities:{write:enabled,create:enabled,update:enabled}});
+        capabilities:{write:enabled,create:enabled,update:enabled,openWorkHours:enabled}});
     }
     if (!adminVerified) throw new Error('ADMIN_PIN_REQUIRED');
     if (request.action === 'read') {
@@ -395,6 +395,7 @@ function bgValue_(target,index,raw) {
   var book=target.book,tab=target.tab;
   if (book==='hours' && tab==='Робочі години') {
     if (index===0) { if (v<'2026-08-17') throw new Error('INVALID_DATE'); return bgDateValue_(v,target.spreadsheet); }
+    if (index===4 && v==='') return '';
     if (index===3 || index===4) return bgTime_(v);
     if (index===5 || index===9 || index===11) return v===''? '':bgNumber_(v,false);
   }
@@ -454,11 +455,16 @@ function bgValidateRefs_(target,values,previous) {
       var allowed=rule.getCriteriaValues()[0];
       if ((month && allowed.indexOf(month)<0) || (Number(values[String(pair[0])]||0)>0 && !month)) throw new Error('INVALID_PAYMENT_MONTH');
     });
-    if (values['3']===values['4']) throw new Error('INVALID_HOURS');
-    var st=bgTime_(values['3']),en=bgTime_(values['4']);
-    var duration=(en-st+1)%1*24;
-    if (duration===0 || Number(values['5'] || 0)>=duration) {
-      throw new Error('INVALID_BREAK');
+    // An unfinished shift has no end. Keep it blank so the protected
+    // spreadsheet formulas do not calculate hours or pay prematurely.
+    var pause=Number(values['5'] || 0);
+    if (pause>=24) throw new Error('INVALID_BREAK');
+    if (values['4'].trim()!=='') {
+      var st=Math.round(bgTime_(values['3'].trim())*1440);
+      var en=Math.round(bgTime_(values['4'].trim())*1440);
+      var durationMinutes=(en-st+1440)%1440;
+      if (durationMinutes===0) throw new Error('INVALID_HOURS');
+      if (pause*60>=durationMinutes) throw new Error('INVALID_BREAK');
     }
   }
   if (target.book==='finance' && target.tab==='Операції') {

@@ -206,6 +206,7 @@ class _BudowaAppState extends State<BudowaApp> {
           book: selectedBook,
           tab: selectedTab,
           sheetRow: actualRow,
+          canWriteOpenWorkHours: check.canWriteOpenWorkHours,
           original: existing,
           options: options,
           objectColor: palette.objectColor,
@@ -227,6 +228,10 @@ class _BudowaAppState extends State<BudowaApp> {
             if (!liveHealth.canWriteTest) {
               if (mounted) setState(() => canWriteTest = false);
               throw Exception('TEST-запис вимкнено на сервері.');
+            }
+            if (selectedBook == 'hours' && selectedTab == 'Робочі години' &&
+                values['4'] == '' && !liveHealth.canWriteOpenWorkHours) {
+              throw Exception('Для збереження початку без кінця оновіть API TEST.');
             }
             final payload = <String, dynamic>{
               'action': actualRow == null ? 'create' : 'update',
@@ -304,6 +309,10 @@ class _BudowaAppState extends State<BudowaApp> {
           if(isWork) ...[
             infoLine(record,0,display:displayFor(0)),
             infoLine(record,2),
+            if (cell(record,3).isNotEmpty && cell(record,4).isEmpty)
+              const Padding(padding:EdgeInsets.only(top:4,bottom:4),
+                child:Chip(avatar:Icon(Icons.schedule,size:18),
+                  label:Text('Робота триває'))),
           ],
           if(isOperation) ...[
             infoLine(record,1,display:displayFor(1)),

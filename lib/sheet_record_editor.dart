@@ -18,8 +18,8 @@ List<TestField> testFields(String book, String tab) {
         TestField(1,'Працівник',required:true),
         TestField(2,'Об’єкт',required:true),
         TestField(3,'Початок',kind:'time',required:true),
-        TestField(4,'Кінець',kind:'time',required:true),
         TestField(5,'Перерва (год)',kind:'number'),
+        TestField(4,'Кінець',kind:'time'),
         TestField(9,'Аванс (zł)',kind:'number'),
         TestField(10,'Місяць авансу'),
         TestField(11,'Оплата (zł)',kind:'number'),
@@ -166,6 +166,7 @@ String testInitial(TestField field,String raw) {
 class SheetRecordEditor extends StatefulWidget {
   final String book,tab;
   final int? sheetRow;
+  final bool canWriteOpenWorkHours;
   final List<String>? original;
   final Map<int,List<String>> options;
   final Color Function(String)? objectColor;
@@ -174,7 +175,7 @@ class SheetRecordEditor extends StatefulWidget {
   final SheetCellStyle Function(int)? originalStyle;
   final Future<void> Function(Map<String,String> values,String requestId) onSave;
   const SheetRecordEditor({super.key,required this.book,required this.tab,
-    required this.onSave,this.sheetRow,this.original,this.options=const {},this.objectColor,this.referenceColor,this.employeeColor,this.originalStyle});
+    required this.onSave,this.canWriteOpenWorkHours=false,this.sheetRow,this.original,this.options=const {},this.objectColor,this.referenceColor,this.employeeColor,this.originalStyle});
   @override
   State<SheetRecordEditor> createState()=>_SheetRecordEditorState();
 }
@@ -302,23 +303,32 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
 
   Future<void> save()async{
     if(saving||!formKey.currentState!.validate())return;
-    if(widget.tab=='Робочі години' &&
-      controllers[3]!.text==controllers[4]!.text){
-      setState(()=>error='Початок і кінець роботи мають відрізнятися');
-      return;
-    }
     if (widget.tab=='Робочі години') {
+      final end=controllers[4]!.text.trim();
+      final pause=double.tryParse(testNumber(controllers[5]!.text))??0;
+      if (pause>=24) {
+        setState(()=>error='Перерва має бути меншою за 24 години');return;
+      }
+      if (end.isEmpty && !widget.canWriteOpenWorkHours) {
+        setState(()=>error='Для збереження початку без кінця оновіть API TEST.');return;
+      }
+      if (end.isNotEmpty) {
+        final a=controllers[3]!.text.trim().split(':').map(int.parse).toList();
+        final b=end.split(':').map(int.parse).toList();
+        final duration=(b[0]*60+b[1]-a[0]*60-a[1]+1440)%1440;
+        if(duration==0){
+          setState(()=>error='Початок і кінець роботи мають відрізнятися');return;
+        }
+        if(pause*60>=duration){
+          setState(()=>error='Перерва має бути меншою за робочий час');return;
+        }
+      }
       for (final pair in const [(9,10),(11,12)]) {
         final amount=double.tryParse(testNumber(controllers[pair.$1]!.text))??0;
         if(amount>0 && controllers[pair.$2]!.text.trim().isEmpty){
           setState(()=>error='Оберіть місяць авансу або оплати'); return;
         }
       }
-      final a=controllers[3]!.text.split(':').map(int.parse).toList();
-      final b=controllers[4]!.text.split(':').map(int.parse).toList();
-      final duration=(b[0]*60+b[1]-a[0]*60-a[1]+1440)%1440;
-      final pause=double.tryParse(testNumber(controllers[5]!.text))??0;
-      if(pause*60>=duration){setState(()=>error='Перерва має бути меншою за робочий час');return;}
     }
     final values=<String,String>{
       for(final f in fields) '${f.column}':
@@ -402,6 +412,8 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
     appBar:AppBar(title:Text(widget.sheetRow==null?'Додати — TEST':'Редагувати — TEST')),
     body:Form(key:formKey,child:ListView(padding:const EdgeInsets.all(16),children:[
       Text('TEST • ${widget.tab}',style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
+      if(widget.tab=='Робочі години')const Padding(padding:EdgeInsets.only(top:8),
+        child:Text('Запишіть початок роботи. Перерву та кінець можна додати пізніше через «Редагувати».')),
       if(widget.tab=='Працівники')const Padding(padding:EdgeInsets.only(top:8),
         child:Text('Ставка розраховується з «Історії ставок» і тут не редагується.')),
       if(widget.tab=='Закупівельники')const Padding(padding:EdgeInsets.only(top:8),
@@ -440,7 +452,9 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
                 filled:inputColor(f)!=null,fillColor:inputColor(f),
                 hintText:f.kind=='date'?'ДД.ММ.РРРР':null,
                 helperText:f.column==5&&widget.tab=='Робочі години'
-                  ?'Перерва в годинах (0,5 = 30 хв)':null,
+                  ?'Перерва в годинах (0,5 = 30 хв)'
+                  :f.column==4&&widget.tab=='Робочі години'
+                    ?'Залиште порожнім, якщо робота триває':null,
                 suffixIcon:f.kind=='date'||f.kind=='time'
                   ?IconButton(icon:Icon(f.kind=='date'?Icons.calendar_month:Icons.schedule),
                     onPressed:()=>pick(f)):null),

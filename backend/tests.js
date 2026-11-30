@@ -136,7 +136,7 @@ test('read-only deployment flag rejects both create and update',()=>{
 });
 test('owner write flag defaults off',()=>{
   const r=call({idToken:'owner',action:'health'});
-  assert.equal(r.ok,true);assert.equal(r.capabilities.write,false);
+  assert.equal(r.ok,true);assert.equal(r.capabilities.write,false);assert.equal(r.capabilities.openWorkHours,false);
   assert.equal(r.version,'0.8');
   assert.equal(r.dataSource,'BG TEST Android API');
 });
@@ -192,6 +192,7 @@ test('owner-only detailed history, even when admin has write rights',()=>{
 });
 test('owner can enable write',()=>{
   assert.equal(call({idToken:'owner',action:'health'}).capabilities.write,true);
+  assert.equal(call({idToken:'owner',action:'health'}).capabilities.openWorkHours,true);
 });
 test('outsider denied',()=>{
   assert.equal(call({idToken:'stranger',action:'health'}).error,'FORBIDDEN');
