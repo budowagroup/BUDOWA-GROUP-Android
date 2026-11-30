@@ -30,7 +30,7 @@ class WorkHoursGroup {
 String _cell(List<String> row, int column) =>
     column < row.length ? row[column].trim() : '';
 
-int _compareNames(String a, String b) {
+int compareSortNames(String a, String b) {
   const alphabet = 'aąbcćdeęfghijklłmnńoópqrsśtuvwxyzźżабвгґдеєжзиіїйклмнопрстуфхцчшщьюя';
   final left = a.trim().toLowerCase().runes.toList();
   final right = b.trim().toLowerCase().runes.toList();
@@ -77,7 +77,7 @@ List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode)
         if (byDate != 0) return byDate;
       }
       if (mode != WorkHoursSort.worker) {
-        final byName = _compareNames(_cell(a, 1), _cell(b, 1));
+        final byName = compareSortNames(_cell(a, 1), _cell(b, 1));
         if (byName != 0) return byName;
       }
       final byStart = _cell(a, 3).compareTo(_cell(b, 3));
@@ -87,7 +87,7 @@ List<WorkHoursGroup> groupWorkHours(List<List<String>> rows, WorkHoursSort mode)
   }
   final keys = grouped.keys.toList()..sort((a, b) {
     if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
-    return mode == WorkHoursSort.date ? _compareDates(a, b) : _compareNames(a, b);
+    return mode == WorkHoursSort.date ? _compareDates(a, b) : compareSortNames(a, b);
   });
   return [
     for (final key in keys)

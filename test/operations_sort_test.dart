@@ -1,5 +1,6 @@
 import 'package:budowa_group/operations_sort.dart';
 import 'package:budowa_group/sheet_record_editor.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -50,5 +51,60 @@ void main() {
       expect(sourceSheetRowForRecord(source, [4, 8, 12, 17, 20, 25, 30], records.firstWhere((row) => identical(row, d))), 17);
       expect(source, [a, b, c, d, e, missing, empty]);
     }
+  });
+
+  testWidgets('finance selector changes visible groups and edits the original row', (tester) async {
+    tester.view.physicalSize = const Size(1000, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var selected = OperationsSort.date;
+    int? editRow;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(builder: (context, setState) => Column(
+          children: [
+            OperationsSortSelector(value: selected,
+              onChanged: (mode) => setState(() => selected = mode)),
+            Expanded(child: OperationsGroupedList(
+              rows: source, mode: selected,
+              recordBuilder: (row, _) => TextButton(
+                onPressed: () => editRow = sourceSheetRowForRecord(
+                  source, [4, 8, 12, 17, 20, 25, 30], row),
+                child: Text('record: ${row[5]}'),
+              ),
+            )),
+          ],
+        )),
+      ),
+    ));
+    final dropdown = find.byType(DropdownButtonFormField<OperationsSort>);
+    Future<void> select(String text) async {
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text).last);
+      await tester.pumpAndSettle();
+    }
+    await select('За закупівельником');
+    expect(selected, OperationsSort.buyer);
+    expect(find.text('Андрій'), findsOneWidget);
+    await select('За категорією');
+    expect(selected, OperationsSort.category);
+    expect(find.text('Паливо'), findsOneWidget);
+    expect(find.text('Андрій'), findsNothing);
+    await select('За об’єктом');
+    expect(selected, OperationsSort.project);
+    expect(find.text('Łomianki'), findsOneWidget);
+    for (final row in [a, b, c, d, e, missing]) {
+      expect(find.text('record: ${row[5]}'), findsOneWidget);
+    }
+    await tester.tap(find.text('record: Матеріали'));
+    expect(editRow, 17);
+    await select('За датою');
+    expect(selected, OperationsSort.date);
+    expect(find.text('Łomianki'), findsNothing);
+    expect(tester.getTopLeft(find.text('record: Матеріали')).dy,
+      lessThan(tester.getTopLeft(find.text('record: Послуги')).dy));
+    expect(tester.takeException(), isNull);
   });
 }

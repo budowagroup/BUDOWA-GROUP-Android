@@ -55,6 +55,7 @@ class _BudowaAppState extends State<BudowaApp> {
   String book = 'hours';
   String tab = 'Робочі години';
   WorkHoursSort workHoursSort = WorkHoursSort.date;
+  OperationsSort operationsSort = OperationsSort.date;
   List<List<String>> rows = [];
   List<int> sheetRowNumbers = [];
   bool canWriteTest = false;
@@ -389,14 +390,11 @@ class _BudowaAppState extends State<BudowaApp> {
     return indexed.map((entry)=>entry.value).toList();
   }
 
-  Widget operationsView() {
-    final ordered = groupOperations(rows, OperationsSort.date).single.records;
-    return ListView.builder(
-      key: const ValueKey('operations-newest-first'),
-      itemCount: ordered.length,
-      itemBuilder: (context, index) => dataCard(ordered[index], index),
-    );
-  }
+  Widget operationsView() => OperationsGroupedList(
+    rows: rows,
+    mode: operationsSort,
+    recordBuilder: (record, index) => dataCard(record, index),
+  );
 
   Widget rateHistoryView() {
     final ordered = newestFirst(rows, 1).where(hasVisibleValues).toList();
@@ -808,6 +806,7 @@ class _BudowaAppState extends State<BudowaApp> {
       rows = []; sheetRowNumbers = [];
       canWriteTest = false; error = null;
       workHoursSort = WorkHoursSort.date;
+      operationsSort = OperationsSort.date;
     });
     await google.signOut();
   }
@@ -933,6 +932,14 @@ class _BudowaAppState extends State<BudowaApp> {
                           value: workHoursSort,
                           onChanged: busy ? null : (mode) =>
                             setState(() => workHoursSort = mode),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      if (book == 'finance' && tab == 'Операції') ...[
+                        OperationsSortSelector(
+                          value: operationsSort,
+                          onChanged: busy ? null : (mode) =>
+                            setState(() => operationsSort = mode),
                         ),
                         const SizedBox(height: 8),
                       ],
