@@ -1,5 +1,6 @@
 import 'package:budowa_group/operations_sort.dart';
 import 'package:budowa_group/sheet_record_editor.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -53,5 +54,85 @@ void main() {
     final groups = groupOperations(source, OperationsSort.date, selectedKey: 'Ярослав');
     expect(groups.single.label,'');
     expect(groups.single.records,[d,e,b,a,c,missing]);
+  });
+
+  test('filter choices are unique, ordered and retain missing and historical values', () {
+    expect(operationsFilterKeys(source, OperationsSort.buyer),
+      ['Андрій','Ігор','Ярослав','']);
+    expect(operationsFilterKeys(source, OperationsSort.category),
+      ['Адміністрування','Паливо','Послуги','Інше','']);
+    expect(operationsFilterKeys(source, OperationsSort.project),
+      ['Łomianki','Rembertów','']);
+    expect(operationsFilterKeys(source, OperationsSort.date),isEmpty);
+    expect(operationsFilterKeys([empty], OperationsSort.buyer),isEmpty);
+  });
+
+  testWidgets('dependent finance selector filters cards and preserves their edit mapping', (tester) async {
+    tester.view.physicalSize = const Size(400,800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var mode = OperationsSort.date;
+    String? selected;
+    int? editRow;
+    String recordText(List<String> row) => 'record: ${row[5]}';
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: StatefulBuilder(builder: (context, setState) => Column(children: [
+        OperationsSortSelector(value: mode, onChanged: (next) => setState(() {
+          mode = next; selected = null;
+        })),
+        if (mode.supportsFilter)
+          OperationsFilterSelector(rows: source, mode: mode, selectedKey: selected,
+            onChanged: (key) => setState(() => selected = key)),
+        Expanded(child: OperationsGroupedList(rows: source, mode: mode,
+          selectedKey: selected, recordBuilder: (row, _) => TextButton(
+            onPressed: () => editRow = sourceSheetRowForRecord(
+              source,[4,8,12,17,20,25,30],row),
+            child: Text(recordText(row)),
+          ),
+        )),
+      ])),
+    )));
+    final sorting = find.byType(DropdownButtonFormField<OperationsSort>);
+    final filter = find.byType(DropdownButtonFormField<String>);
+    Future<void> select(Finder menu, String label) async {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+    expect(filter, findsNothing);
+    await select(sorting, 'За закупівельником');
+    expect(find.text('Усі закупівельники'),findsOneWidget);
+    await select(filter,'Ярослав');
+    expect(selected,'Ярослав');
+    expect(find.text(recordText(a)),findsOneWidget);
+    expect(find.text(recordText(c)),findsOneWidget);
+    expect(find.text(recordText(b)),findsNothing);
+    await select(sorting,'За категорією');
+    expect(selected,isNull);
+    expect(find.text('Усі категорії'),findsOneWidget);
+    await select(filter,'Паливо');
+    expect(selected,'Паливо');
+    expect(find.text(recordText(d)),findsOneWidget);
+    expect(find.text(recordText(a)),findsOneWidget);
+    expect(find.text(recordText(e)),findsNothing);
+    await select(sorting,'За об’єктом');
+    expect(selected,isNull);
+    expect(find.text('Усі об’єкти'), findsOneWidget);
+    await select(filter,'Łomianki');
+    expect(selected,'Łomianki');
+    expect(find.text(recordText(b)),findsOneWidget);
+    expect(find.text(recordText(c)),findsOneWidget);
+    expect(find.text(recordText(a)),findsNothing);
+    await tester.tap(find.text(recordText(b)));
+    expect(editRow,8);
+    await select(filter,'Усі об’єкти');
+    expect(selected,isNull);
+    expect(find.text(recordText(a)),findsOneWidget);
+    await select(sorting,'За датою');
+    expect(filter,findsNothing);
+    expect(find.text(recordText(a)),findsOneWidget);
+    expect(tester.takeException(),isNull);
   });
 }

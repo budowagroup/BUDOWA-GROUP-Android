@@ -57,6 +57,7 @@ class _BudowaAppState extends State<BudowaApp> {
   WorkHoursSort workHoursSort = WorkHoursSort.date;
   String? workHoursFilterKey;
   OperationsSort operationsSort = OperationsSort.date;
+  String? operationsFilterKey;
   List<List<String>> rows = [];
   List<int> sheetRowNumbers = [];
   bool canWriteTest = false;
@@ -394,6 +395,7 @@ class _BudowaAppState extends State<BudowaApp> {
   Widget operationsView() => OperationsGroupedList(
     rows: rows,
     mode: operationsSort,
+    selectedKey: operationsFilterKey,
     recordBuilder: (record, index) => dataCard(record, index),
   );
 
@@ -753,6 +755,11 @@ class _BudowaAppState extends State<BudowaApp> {
               !workHoursFilterKeys(parsed, workHoursSort).contains(workHoursFilterKey)) {
             workHoursFilterKey = null;
           }
+          if (selectedBook == 'finance' && selectedTab == 'Операції' &&
+              operationsFilterKey != null &&
+              !operationsFilterKeys(parsed, operationsSort).contains(operationsFilterKey)) {
+            operationsFilterKey = null;
+          }
         });
       }
     } catch (e) {
@@ -817,6 +824,7 @@ class _BudowaAppState extends State<BudowaApp> {
       workHoursSort = WorkHoursSort.date;
       workHoursFilterKey = null;
       operationsSort = OperationsSort.date;
+      operationsFilterKey = null;
     });
     await google.signOut();
   }
@@ -913,6 +921,7 @@ class _BudowaAppState extends State<BudowaApp> {
                             tab = v == 'hours' ? 'Робочі години' : 'Операції';
                             rows = []; sheetRowNumbers = [];
                             workHoursFilterKey = null;
+                            operationsFilterKey = null;
                           });
                           load();
                         },
@@ -936,6 +945,7 @@ class _BudowaAppState extends State<BudowaApp> {
                           setState(() {
                             tab = v; rows = []; sheetRowNumbers = [];
                             workHoursFilterKey = null;
+                            operationsFilterKey = null;
                           });
                           load();
                         },
@@ -966,10 +976,26 @@ class _BudowaAppState extends State<BudowaApp> {
                       if (book == 'finance' && tab == 'Операції') ...[
                         OperationsSortSelector(
                           value: operationsSort,
-                          onChanged: busy ? null : (mode) =>
-                            setState(() => operationsSort = mode),
+                          onChanged: busy ? null : (mode) {
+                            if (mode != operationsSort) {
+                              setState(() {
+                                operationsSort = mode;
+                                operationsFilterKey = null;
+                              });
+                            }
+                          },
                         ),
                         const SizedBox(height: 8),
+                        if (operationsSort.supportsFilter) ...[
+                          OperationsFilterSelector(
+                            rows: rows,
+                            mode: operationsSort,
+                            selectedKey: operationsFilterKey,
+                            onChanged: busy ? null : (key) =>
+                              setState(() => operationsFilterKey = key),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                       ],
                       Row(children: [
                         Expanded(child: OutlinedButton.icon(
