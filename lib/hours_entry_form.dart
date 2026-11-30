@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'sheet_record_editor.dart' show displayRecordDate, formatRecordDate, parseRecordDate;
 
-/// TEST-only entry form. It never writes to Google Sheets.
+/// Local-only entry form. It never writes to Google Sheets.
 class HoursEntryForm extends StatefulWidget {
   final Map<int, List<String>> options;
   final Color Function(String)? objectColor;
@@ -150,11 +150,11 @@ class _HoursEntryFormState extends State<HoursEntryForm> {
     final validTime = validDuration;
     final totalMinutes = validTime ? durationMinutes - breakMinutes : 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('Новий запис — TEST')),
+      appBar: AppBar(title: const Text('Новий запис')),
       body: Form(
         key: key,
         child: ListView(padding: const EdgeInsets.all(16), children: [
-          const Text('TEST: створення та редагування локальних чернеток. Дані зникнуть після закриття екрана. Запис у Google Sheets вимкнено.'),
+          const Text('Локально: створення та редагування локальних чернеток. Дані зникнуть після закриття екрана. Запис у Google Sheets вимкнено.'),
           const SizedBox(height: 16),
           referenceField(1, 'Працівник', employee),
           const SizedBox(height: 12),
@@ -365,7 +365,7 @@ class _HoursTabDraftFormState extends State<HoursTabDraftForm> {
   Widget build(BuildContext context) {
     if (widget.tab == 'Розрахунок') {
       return Scaffold(
-        appBar: AppBar(title: const Text('Розрахунок — TEST')),
+        appBar: AppBar(title: const Text('Розрахунок')),
         body: const Padding(
           padding: EdgeInsets.all(20),
           child: Text('Ця вкладка розраховується формулами Google Sheets. '
@@ -376,7 +376,7 @@ class _HoursTabDraftFormState extends State<HoursTabDraftForm> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text('${widget.tab} — TEST')),
+      appBar: AppBar(title: Text('${widget.tab}')),
       body: Form(
         key: formKey,
         child: ListView(padding: const EdgeInsets.all(16), children: [
@@ -437,7 +437,7 @@ class _HoursTabDraftFormState extends State<HoursTabDraftForm> {
   }
 }
 
-/// Finance TEST local-only drafts. Calculated dashboard is intentionally read-only.
+/// Finance Local-only drafts. Calculated dashboard is intentionally read-only.
 class FinanceTabDraftForm extends StatefulWidget {
   final String tab;
   final Map<int, List<String>> options;
@@ -518,7 +518,7 @@ class _FinanceTabDraftFormState extends State<FinanceTabDraftForm> {
       isExpanded: true,
       decoration: InputDecoration(labelText: label,
         border: const OutlineInputBorder(),
-        helperText: column == 4 ? null : choices.isEmpty ? 'Довідник порожній' : 'Google Sheets — TEST'),
+        helperText: column == 4 ? null : choices.isEmpty ? 'Довідник порожній' : 'Google Sheets'),
       items: items.map((value) => DropdownMenuItem(
         value: value, child: option(value))).toList(),
       onChanged: items.isEmpty ? null : (value) =>
@@ -582,7 +582,7 @@ class _FinanceTabDraftFormState extends State<FinanceTabDraftForm> {
   Widget build(BuildContext context) {
     if (widget.tab == 'Панель') {
       return Scaffold(
-        appBar: AppBar(title: const Text('Панель — TEST')),
+        appBar: AppBar(title: const Text('Панель')),
         body: const Padding(
           padding: EdgeInsets.all(20),
           child: Text('Фінансова панель містить формули та підсумки. '
@@ -593,7 +593,7 @@ class _FinanceTabDraftFormState extends State<FinanceTabDraftForm> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text('${widget.tab} — TEST')),
+      appBar: AppBar(title: Text('${widget.tab}')),
       body: Form(
         key: formKey,
         child: ListView(padding: const EdgeInsets.all(16), children: [

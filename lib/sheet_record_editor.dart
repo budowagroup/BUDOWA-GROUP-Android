@@ -267,32 +267,32 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
     if (s.contains('EDIT_CONFLICT_REFRESH')) {
       return 'Цей рядок змінено після завантаження. Закрийте форму, оновіть список та повторіть.';
     }
-    if (s.contains('TEST_WRITES_DISABLED') || s.contains('Немає дозволу')) {
-      return 'Збереження вимкнене сервером. Перевірте TEST-підключення.';
+    if (s.contains('LIVE_WRITES_DISABLED') || s.contains('Немає дозволу')) {
+      return 'Збереження вимкнене сервером. Перевірте підключення оригіналів.';
     }
     if (s.contains('MISSING_FORMULA_ROW')) {
       return 'Для нового запису не підготовлені розрахункові формули. Дані не змінено.';
     }
     if (s.contains('REQUEST_ID_CONFLICT')) {
-      return 'Запит уже використовувався з іншими даними. Закрийте форму, оновіть TEST-таблицю та перевірте запис.';
+      return 'Запит уже використовувався з іншими даними. Закрийте форму, оновіть оригінальну таблицю та перевірте запис.';
     }
     if (s.contains('ADMIN_PIN_REQUIRED')) {
       return 'Сесія адміністратора завершена. Вийдіть і повторно увійдіть із PIN.';
     }
     if (s.contains('DASHBOARD_CAPACITY')) {
-      return 'Панель TEST має місце для 7 активних об’єктів. Спочатку розширте розрахунки в таблиці.';
+      return 'Панель має місце для 7 активних об’єктів. Спочатку розширте розрахунки в таблиці.';
     }
     if (s.contains('SHEET_FULL')) {
-      return 'Підготовлений діапазон TEST-таблиці заповнено. Зверніться до власника.';
+      return 'Підготовлений діапазон оригінальної таблиці заповнено. Зверніться до власника.';
     }
     if (s.contains('REQUEST_ALREADY_STARTED')) {
-      return 'Попередній запит ще не завершився. Перевірте TEST-таблицю перед повтором.';
+      return 'Попередній запит ще не завершився. Перевірте оригінальну таблицю перед повтором.';
     }
     if (s.contains('WRITE_FAILED_REVIEW')) {
-      return 'Помилка часткового запису. Потрібна перевірка журналу TEST.';
+      return 'Помилка часткового запису. Потрібна перевірка журналу дій.';
     }
     if (s.contains('DUPLICATE_NAME') || s.contains('DUPLICATE_RATE_DATE')) {
-      return 'Такий запис уже існує в TEST-таблиці.';
+      return 'Такий запис уже існує в оригінальній таблиці.';
     }
     if (s.contains('EMPLOYEE_NOT_FOUND') || s.contains('PROJECT_NOT_FOUND') ||
         s.contains('BUYER_NOT_FOUND') || s.contains('CATEGORY_NOT_FOUND')) {
@@ -310,7 +310,7 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
         setState(()=>error='Перерва має бути меншою за 24 години');return;
       }
       if (end.isEmpty && !widget.canWriteOpenWorkHours) {
-        setState(()=>error='Для збереження початку без кінця оновіть API TEST.');return;
+        setState(()=>error='Для збереження початку без кінця оновіть робочий API.');return;
       }
       if (end.isNotEmpty) {
         final a=controllers[3]!.text.trim().split(':').map(int.parse).toList();
@@ -338,10 +338,10 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
           : controllers[f.column]!.text.trim()
     };
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:Text(widget.sheetRow==null?'Додати запис до TEST?':'Редагувати запис у TEST?'),
+      title:Text(widget.sheetRow==null?'Додати запис до оригінальної таблиці?':'Редагувати запис в оригінальній таблиці?'),
       content:Text('Вкладка: ${widget.tab}\n'
         '${widget.sheetRow==null?'Новий запис':'Рядок ${widget.sheetRow}'}\n'
-        'Збереження може змінити TEST-розрахунки. Оригінали не використовуються.'),
+        'Збереження змінить оригінальну таблицю та може вплинути на розрахунки.'),
       actions:[
         TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Скасувати')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Підтвердити')),
@@ -409,9 +409,9 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
 
   @override
   Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:Text(widget.sheetRow==null?'Додати — TEST':'Редагувати — TEST')),
+    appBar:AppBar(title:Text(widget.sheetRow==null?'Додати запис':'Редагувати запис')),
     body:Form(key:formKey,child:ListView(padding:const EdgeInsets.all(16),children:[
-      Text('TEST • ${widget.tab}',style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
+      Text('РОБОЧА • ${widget.tab}',style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
       if(widget.tab=='Робочі години')const Padding(padding:EdgeInsets.only(top:8),
         child:Text('Запишіть початок роботи. Перерву та кінець можна додати пізніше через «Редагувати».')),
       if(widget.tab=='Працівники')const Padding(padding:EdgeInsets.only(top:8),
@@ -464,7 +464,7 @@ class _SheetRecordEditorState extends State<SheetRecordEditor> {
       FilledButton.icon(onPressed:saving?null:save,
         icon:const Icon(Icons.save_outlined),
         label:Text(saving?'Збереження…':widget.sheetRow==null
-          ?'Додати у TEST-таблицю':'Зберегти зміни у TEST')),
+          ?'Додати в оригінальну таблицю':'Зберегти зміни')),
       if(saving)const LinearProgressIndicator(),
       const SizedBox(height:12),
       const Text('Сервер перевіряє права, змінені рядки та захист формул.',

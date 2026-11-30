@@ -61,14 +61,14 @@ class _BudowaAppState extends State<BudowaApp> {
   String? operationsFilterKey;
   List<List<String>> rows = [];
   List<int> sheetRowNumbers = [];
-  bool canWriteTest = false;
+  bool canWriteLive = false;
   SheetPresentation presentation = SheetPresentation.snapshot;
   SheetCellStyles cellStyles = SheetCellStyles();
   Map<String, bool> employeeActive = {};
   Map<String, Color> employeeColors = {};
   bool exactCellStyles = false;
 
-  // Labels verified against the TEST sheets' actual header rows.
+  // Labels verified against the original sheets' actual header rows.
   List<String> get columnLabels {
     if (book == 'hours') {
       switch (tab) {
@@ -164,7 +164,7 @@ class _BudowaAppState extends State<BudowaApp> {
   }
 
   Future<void> openRecordEditor([List<String>? existing]) async {
-    if (!canWriteTest || !editableTab || busy) return;
+    if (!canWriteLive || !editableTab || busy) return;
     final selectedBook = book;
     final selectedTab = tab;
     if (existing != null &&
@@ -191,9 +191,9 @@ class _BudowaAppState extends State<BudowaApp> {
       if (tokenValue == null) throw Exception('Не вдалося оновити авторизацію');
       final check = ApiHealthStatus.fromResponse(
           await request({'action':'health'},tokenValue));
-      if (!check.canWriteTest) {
-        if (mounted) setState(() => canWriteTest = false);
-        throw Exception('Сервер не дозволив TEST-запис. Перевірте Apps Script.');
+      if (!check.canWriteLive) {
+        if (mounted) setState(() => canWriteLive = false);
+        throw Exception('Сервер не дозволив Запис. Перевірте Apps Script.');
       }
       final options = retainOriginalReferences(selectedBook, selectedTab,
         await loadLookupOptions(selectedBook, selectedTab,
@@ -225,13 +225,13 @@ class _BudowaAppState extends State<BudowaApp> {
             // Recheck the actual server permissions and source on every write.
             final liveHealth = ApiHealthStatus.fromResponse(
                 await request({'action':'health'},freshToken));
-            if (!liveHealth.canWriteTest) {
-              if (mounted) setState(() => canWriteTest = false);
-              throw Exception('TEST-запис вимкнено на сервері.');
+            if (!liveHealth.canWriteLive) {
+              if (mounted) setState(() => canWriteLive = false);
+              throw Exception('Запис вимкнено на сервері.');
             }
             if (selectedBook == 'hours' && selectedTab == 'Робочі години' &&
                 values['4'] == '' && !liveHealth.canWriteOpenWorkHours) {
-              throw Exception('Для збереження початку без кінця оновіть API TEST.');
+              throw Exception('Для збереження початку без кінця оновіть робочий API.');
             }
             final payload = <String, dynamic>{
               'action': actualRow == null ? 'create' : 'update',
@@ -250,8 +250,8 @@ class _BudowaAppState extends State<BudowaApp> {
         await load();
         if (!mounted) return;
         navigation.showMessage(error == null
-            ? 'TEST-запис збережено та дані оновлено.'
-            : 'TEST-запис збережено. Оновлення списку не вдалося — натисніть «Оновити».');
+            ? 'Запис збережено та дані оновлено.'
+            : 'Запис збережено. Оновлення списку не вдалося — натисніть «Оновити».');
       }
     } catch (exception) {
       if (mounted) setState(() => error = '$exception');
@@ -327,7 +327,7 @@ class _BudowaAppState extends State<BudowaApp> {
               !(isOperation && i==0 && cell(record,i).isEmpty) &&
               !(isWorker && i==5) && !(isSite && i==4))
               infoLine(record,i,display:displayFor(i)),
-          if(canWriteTest && editableTab &&
+          if(canWriteLive && editableTab &&
             !<String>{'Закупівельники','Довідники'}.contains(tab))
             Align(alignment:Alignment.centerRight,
               child:TextButton.icon(onPressed:busy?null:()=>openRecordEditor(record),
@@ -480,7 +480,7 @@ class _BudowaAppState extends State<BudowaApp> {
       final postRequest = http.Request('POST', uri)
         ..headers['Content-Type'] = 'text/plain;charset=utf-8'
         ..body = jsonEncode({
-          ...payload, 'idToken': idToken,
+          ...payload, 'environment': 'production', 'idToken': idToken,
           if (adminSession != null && payload['action'] != 'adminPinLogin')
             'adminSession': adminSession,
         })
@@ -513,7 +513,7 @@ class _BudowaAppState extends State<BudowaApp> {
       if (decoded['ok'] != true) {
         if (decoded['error'] == 'ADMIN_PIN_REQUIRED') {
           adminSession = null;
-          if (mounted) setState(() => canWriteTest = false);
+          if (mounted) setState(() => canWriteLive = false);
         }
         throw Exception('${decoded['error'] ?? 'API_ERROR'}');
       }
@@ -542,8 +542,8 @@ class _BudowaAppState extends State<BudowaApp> {
       var result = await request({'action': 'health'}, idToken);
       if (!mounted) return;
       var health = ApiHealthStatus.fromResponse(result);
-      if (health.dataSource != 'BG TEST Android API') {
-        throw Exception('Не підтверджено TEST-джерело. Доступ заблоковано.');
+      if (health.dataSource != 'BG Production Android API') {
+        throw Exception('Не підтверджено робоче джерело. Доступ заблоковано.');
       }
       if (health.role == 'admin') {
         // A Google account alone must not grant admin access.
@@ -574,6 +574,9 @@ class _BudowaAppState extends State<BudowaApp> {
           throw Exception('Сервер не підтвердив пароль адміністратора.');
         }
         health = ApiHealthStatus.fromResponse(result);
+        if (health.dataSource != 'BG Production Android API' || health.role != 'admin') {
+          throw Exception('Робоче джерело або роль адміністратора не підтверджено.');
+        }
       }
       if (!mounted) return;
       setState(() {
@@ -582,7 +585,7 @@ class _BudowaAppState extends State<BudowaApp> {
         role = health.role;
         apiVersion = health.version;
         apiDataSource = health.dataSource;
-        canWriteTest = health.canWriteTest;
+        canWriteLive = health.canWriteLive;
       });
       await load();
     } catch (e) {
@@ -591,7 +594,7 @@ class _BudowaAppState extends State<BudowaApp> {
       if (mounted) setState(() {
         account = null; token = null; role = null;
         apiVersion = null; apiDataSource = null;
-        canWriteTest = false; error = '$e';
+        canWriteLive = false; error = '$e';
       });
     } finally {
       if (mounted) setState(() => busy = false);
@@ -614,12 +617,12 @@ class _BudowaAppState extends State<BudowaApp> {
       final refreshed = ApiHealthStatus.fromResponse(healthResponse);
       if (!mounted || account != currentAccount || book != selectedBook ||
           tab != selectedTab) return;
-      if (refreshed.role != role || refreshed.dataSource != 'BG TEST Android API') {
-        setState(() => canWriteTest = false);
+      if (refreshed.role != role || refreshed.dataSource != 'BG Production Android API') {
+        setState(() => canWriteLive = false);
         throw Exception('Права доступу змінено. Увійдіть повторно.');
       }
       setState(() {
-        canWriteTest = refreshed.canWriteTest;
+        canWriteLive = refreshed.canWriteLive;
         apiVersion = refreshed.version;
         apiDataSource = refreshed.dataSource;
       });
@@ -647,7 +650,7 @@ class _BudowaAppState extends State<BudowaApp> {
         final result = await request({
           'action': 'read', 'book': selectedBook, 'tab': selectedTab,
           'start': startRow, 'limit': pageSize,
-          if (page == 0 && (apiVersion == '0.5' || apiVersion == '0.6' || apiVersion == '0.7' || apiVersion == '0.8')) 'includeMeta': true,
+          if (page == 0 && apiVersion == '1.0') 'includeMeta': true,
           if (page == 0) 'includePresentation': true,
           'includeCellStyles': true,
         }, freshToken);
@@ -762,7 +765,7 @@ class _BudowaAppState extends State<BudowaApp> {
 
   Future<void> openAuditHistory() async {
     final signed = account;
-    if (role != 'owner' || signed == null || (apiVersion != '0.7' && apiVersion != '0.8')) return;
+    if (role != 'owner' || signed == null || apiVersion != '1.0') return;
     await navigation.push<void>(AuditHistoryScreen(loadPage: (selectedBook, cursor) async {
       if (account != signed || role != 'owner') {
         throw Exception('Потрібно увійти як власник.');
@@ -785,7 +788,7 @@ class _BudowaAppState extends State<BudowaApp> {
       account = null; token = null; role = null;
       apiVersion = null; apiDataSource = null;
       rows = []; sheetRowNumbers = []; cellStyles=SheetCellStyles(); employeeActive={}; employeeColors={}; exactCellStyles=false;
-      canWriteTest = false; error = null;
+      canWriteLive = false; error = null;
       workHoursSort = WorkHoursSort.date;
       workHoursFilterKey = null;
       operationsSort = OperationsSort.date;
@@ -817,8 +820,8 @@ class _BudowaAppState extends State<BudowaApp> {
               ),
             )
           : Scaffold(
-        appBar: AppBar(title: const Text('BUDOWA GROUP — TEST'), actions: [
-          if (loggedIn && role == 'owner' && (apiVersion == '0.7' || apiVersion == '0.8'))
+        appBar: AppBar(title: const Text('BUDOWA GROUP'), actions: [
+          if (loggedIn && role == 'owner' && apiVersion == '1.0')
             IconButton(onPressed: busy ? null : openAuditHistory,
               icon: const Icon(Icons.history), tooltip: 'Історія дій'),
           if (loggedIn) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Вийти')
@@ -975,20 +978,20 @@ class _BudowaAppState extends State<BudowaApp> {
                         if (editableTab) ...[
                           const SizedBox(width: 8),
                           Expanded(child: OutlinedButton.icon(
-                            onPressed: busy ? null : canWriteTest && editableTab
+                            onPressed: busy ? null : canWriteLive && editableTab
                               ? () => openRecordEditor()
                               : openLocalDraft,
-                            icon: Icon(canWriteTest && editableTab
+                            icon: Icon(canWriteLive && editableTab
                               ? Icons.add_circle_outline : Icons.edit_note, size: 18),
-                            label: Text(canWriteTest && editableTab ? 'Додати' : 'Чернетка'),
+                            label: Text(canWriteLive && editableTab ? 'Додати' : 'Чернетка'),
                           )),
                         ],
                       ]),
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 5),
-                        child: Text(canWriteTest
-                          ? 'TEST • Запис дозволено лише у TEST-копії. Формули захищено.'
-                          : 'TEST • Лише читання. Запис на сервері вимкнено.',
+                        child: Text(canWriteLive
+                          ? 'РОБОЧА • Запис в оригінальні таблиці. Формули захищено.'
+                          : 'РОБОЧА • Лише читання. Запис на сервері вимкнено.',
                           style: const TextStyle(color: Color(0xFF9A4500), fontSize: 12)),
                       ),
                       if (!busy && rows.isNotEmpty && !exactCellStyles)

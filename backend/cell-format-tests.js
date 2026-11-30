@@ -22,7 +22,7 @@ ctx.bgTarget_=()=>({tab:'Робочі години',book:'hours',cfg:{start:4,wi
 ctx.ScriptApp={getOAuthToken:()=> 'mock-test-token'};
 ctx.UrlFetchApp={fetch:(url,options)=>{
   assert.match(url,/^https:\/\/sheets.googleapis.com\/v4\/spreadsheets\//);
-  assert.ok(url.includes(ctx.BG_TEST.ids.hours));
+  assert.ok(url.includes(ctx.BG_LIVE.ids.hours));
   assert.ok(decodeURIComponent(url).includes("'Робочі години'!A4:C5"));
   assert.equal(options.headers.Authorization,'Bearer mock-test-token');
   assert.equal(options.followRedirects,false);
@@ -32,4 +32,4 @@ const formatted=ctx.bgFormattedRead_({book:'hours',tab:'Робочі годин�
 assert.equal(formatted.rows.length,2);
 assert.equal(formatted.cellStyles[0][0][0],'#FF9900');
 assert.throws(()=>ctx.bgFormattedRead_({start:3,limit:2}),/INVALID_PAGE/);
-console.log('PASS bounded TEST-only effective format read and paging');
+console.log('PASS bounded mock production effective format read and paging');

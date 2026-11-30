@@ -1,5 +1,5 @@
 /**
- * BUDOWA GROUP TEST — additional admin PIN verification.
+ * BUDOWA GROUP PRODUCTION — additional admin PIN verification.
  *
  * IMPORTANT: The legacy-named script property READ_ONLY_ADMINS contains two or three
  * unique administrator emails. Append the third email without moving existing entries.
@@ -18,7 +18,7 @@ function bgAdminEmails_() {
     .filter(function(x){return x!=='';});
   if ((emails.length!==2 && emails.length!==3) ||
       emails.some(function(email,index){return emails.indexOf(email)!==index ||
-        email===BG_TEST.owner || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);})) {
+        email===BG_LIVE.owner || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);})) {
     throw new Error('ADMIN_LIST_NOT_CONFIGURED');
   }
   return emails;
@@ -91,7 +91,7 @@ function bgAdminSessionValid_(request,user) {
   var digest=props.getProperty('ADMIN_PIN_HASH_'+bgPinKey_(user.email));
   if (!digest) return false; // Fail closed until setup is completed.
   var cacheValue=CacheService.getScriptCache()
-    .get('BG_ADMIN_SESSION_'+session);
+    .get('BG_LIVE_ADMIN_SESSION_'+session);
   return bgSame_(cacheValue,user.email+'\n'+user.sub+'\n'+digest);
 }
 function bgAdminPinLogin_(request,user) {
@@ -130,7 +130,7 @@ function bgAdminPinLogin_(request,user) {
     lock.releaseLock();
   }
   var session=Utilities.getUuid()+Utilities.getUuid();
-  CacheService.getScriptCache().put('BG_ADMIN_SESSION_'+session,
+  CacheService.getScriptCache().put('BG_LIVE_ADMIN_SESSION_'+session,
     user.email+'\n'+user.sub+'\n'+digest,BG_ADMIN_PIN_SESSION_TTL);
   return {ok:true,role:'admin',adminSession:session,expiresIn:BG_ADMIN_PIN_SESSION_TTL};
 }

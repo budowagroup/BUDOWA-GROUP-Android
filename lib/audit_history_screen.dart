@@ -118,7 +118,7 @@ class _AuditHistoryScreenState extends State<AuditHistoryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Історія дій • TEST'),
+        title: const Text('Історія дій'),
         actions: [IconButton(onPressed: loading ? null : () => load(reset: true),
             icon: const Icon(Icons.refresh), tooltip: 'Оновити')],
       ),

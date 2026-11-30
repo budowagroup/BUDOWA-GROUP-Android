@@ -7,7 +7,7 @@ const source=fs.readFileSync(__dirname+'/Code.gs','utf8')+'\n'+
   fs.readFileSync(__dirname+'/AdminPin.gs','utf8');
 const props={
   GOOGLE_OAUTH_CLIENT_ID:'test.apps.googleusercontent.com',
-  ENABLE_TEST_WRITES:'false',
+  ENABLE_LIVE_WRITES:'false',
   READ_ONLY_ADMINS:'first@example.test,second@example.test',
 };
 const cache={};
@@ -50,7 +50,7 @@ ctx.bgVerify_=(token)=>{
 ctx.bgRead_=()=>[['DATA_FROM_TEST']];
 let count=0;
 function test(name,fn){fn();count++;process.stdout.write('PASS '+name+'\n');}
-function call(body){return JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(body)}}).text);}
+function call(body){return JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({environment:"production",...body})}}).text);}
 const samplePinOne='sample-not-a-real-secret-1!';
 const samplePinTwo='sample-not-a-real-secret-2!';
 const samplePinThree='sample-not-a-real-secret-3!';
@@ -90,7 +90,7 @@ test('correct personal PIN grants short-lived session',()=>{
   assert.equal(health.ok,true);
   assert.equal(health.adminPinVerified,true);
   assert.equal(health.capabilities.write,false);
-  assert.equal(health.version,'0.8');
+  assert.equal(health.version,'1.0');
 });
 test('one admin session never authenticates another',()=>{
   assert.equal(call({idToken:'second',action:'read',adminSession:session}).error,'ADMIN_PIN_REQUIRED');
@@ -99,7 +99,7 @@ test('one admin session never authenticates another',()=>{
 });
 test('authenticated admin reads TEST data but writes disabled and audit forbidden',()=>{
   assert.equal(call({idToken:'first',action:'read',adminSession:session,book:'hours',tab:'Працівники'}).rows[0][0],'DATA_FROM_TEST');
-  assert.equal(call({idToken:'first',action:'create',adminSession:session}).error,'TEST_WRITES_DISABLED');
+  assert.equal(call({idToken:'first',action:'create',adminSession:session}).error,'LIVE_WRITES_DISABLED');
   assert.equal(call({idToken:'first',action:'history',adminSession:session}).error,'FORBIDDEN');
 });
 test('owner remains unaffected and no PIN can grant owner role',()=>{
@@ -120,7 +120,7 @@ test('append third administrator without resetting either existing PIN',()=>{
   assert.equal(call({idToken:'first',action:'health',adminSession:session}).adminPinVerified,true);
 });
 test('all three admins can write only with valid personal PIN sessions and TEST flag',()=>{
-  props.ENABLE_TEST_WRITES='true';
+  props.ENABLE_LIVE_WRITES='true';
   ctx.bgWrite_=(req,email,role)=>({ok:true,actor:email,role,action:req.action});
   const accounts=[['first',samplePinOne],['second',samplePinTwo],['third',samplePinThree]];
   for (const [user,pin] of accounts) {
@@ -138,7 +138,7 @@ test('all three admins can write only with valid personal PIN sessions and TEST 
     }
     assert.equal(call({idToken:user,action:'history',adminSession,includeDetails:true}).error,'FORBIDDEN');
   }
-  props.ENABLE_TEST_WRITES='false';
+  props.ENABLE_LIVE_WRITES='false';
 });
 test('success needs valid session and invalidation follows credential change',()=>{
   const key=ctx.bgPinKey_('first@example.test');

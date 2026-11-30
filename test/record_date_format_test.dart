@@ -26,12 +26,12 @@ void main() {
     final date = find.byType(TextFormField).first;
     expect(tester.widget<TextFormField>(date).controller!.text, '01.11.2026');
     await tester.enterText(date, '31.02.2027');
-    await tester.tap(find.text('Зберегти зміни у TEST'));
+    await tester.tap(find.text('Зберегти зміни'));
     await tester.pumpAndSettle();
-    expect(find.text('Редагувати запис у TEST?'), findsNothing);
+    expect(find.text('Редагувати запис в оригінальній таблиці?'), findsNothing);
     expect(saved, isNull);
     await tester.enterText(date, '09.02.2027');
-    await tester.tap(find.text('Зберегти зміни у TEST'));
+    await tester.tap(find.text('Зберегти зміни'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Підтвердити'));
     await tester.pumpAndSettle();

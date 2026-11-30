@@ -90,10 +90,10 @@ projects.cell(5,1).value='Inactive project';
 directories.cell(4,1).value='Test category';
 directories.cell(4,2).value='Test project';
 const workbooks={
-  '1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk':{
+  'PRIVATE_ORIGINAL_FINANCE_ID':{
     sheets:{'Операції':finance,'Закупівельники':buyer,'Довідники':directories},
   },
-  '1pY6rcSlodNlXFRcu_UYqFnc9DB9zuIFFsoChX1Zmb_Y':{
+  'PRIVATE_ORIGINAL_HOURS_ID':{
     sheets:{'Робочі години':hours,'Працівники':payroll,'Обʼєкти':projects},
   },
 };
@@ -129,7 +129,8 @@ const create={action:'create',book:'finance',tab:'Операції',
 test('create adds one TEST operation without modifying previous row',()=>{
   const r=ctx.bgWrite_(create,'owner@example.com','owner');
   assert.equal(r.rowNumber,5);
-  assert.equal(finance.cell(5,2).value,'20.11.2026');
+  assert.equal(finance.cell(5,2).value.toISOString().slice(0,10),'2026-11-20');
+  assert.equal(finance.cell(5,2).format,'dd.MM.yyyy');
   assert.equal(finance.cell(5,4).value,125.5);
   assert.equal(finance.cell(4,6).value,'Original note');
 });
@@ -180,7 +181,7 @@ test('partial writes are rolled back and logged',()=>{
   assert.equal(finance.cell(6,2).value,'');
   assert.equal(finance.cell(6,3).value,'');
   assert.equal(finance.cell(6,4).value,'');
-  const audit=workbooks['1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk']
+  const audit=workbooks['PRIVATE_ORIGINAL_FINANCE_ID']
     .getSheetByName('_BG_APP_AUDIT');
   const last=audit.getLastRow();
   assert.equal(audit.cell(last,3).value,'ROLLED_BACK');
@@ -269,7 +270,7 @@ test('an admin cannot replay another actor request ID',()=>{
   assert.equal(finance.cell(6,2).value,'');
 });
 test('legacy audit schema extension preserves older records',()=>{
-  const audit=workbooks['1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk'].getSheetByName('_BG_APP_AUDIT');
+  const audit=workbooks['PRIVATE_ORIGINAL_FINANCE_ID'].getSheetByName('_BG_APP_AUDIT');
   audit.cell(1,9).value='';audit.cell(1,10).value='';
   const firstId=audit.cell(2,1).value;
   ctx.bgAudit_(ctx.bgTarget_({book:'finance',tab:'Операції'},true));
@@ -278,7 +279,7 @@ test('legacy audit schema extension preserves older records',()=>{
   assert.equal(audit.cell(2,1).value,firstId);
 });
 test('history pagination preserves all rows and old detail-less entries',()=>{
-  const audit=workbooks['1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk'].getSheetByName('_BG_APP_AUDIT');
+  const audit=workbooks['PRIVATE_ORIGINAL_FINANCE_ID'].getSheetByName('_BG_APP_AUDIT');
   for(let i=0;i<51;i++) audit.appendRow(['legacy-'+i,new Date(), 'DONE','legacy@example.test','create','finance:Операції',7,'']);
   const first=ctx.bgHistoryEvents_({book:'finance',tab:'Операції'});
   assert.equal(first.events.length,50);
@@ -324,7 +325,7 @@ test('historical update never re-writes an unchanged reference with strict valid
   assert.equal(result.rowNumber,4);
   assert.equal(hours.cell(4,15).value,'Strict historical edit');
 });
-test('start, optional break and finish are three audited writes to the same TEST row',()=>{
+test('start, optional break and finish are three audited writes to the same mock row',()=>{
   const row=5;
   for(const col of [7,8,9,14]) hours.cell(row,col).formula='=CALCULATE_'+col+'()';
   const base={'0':'2026-11-30','3':'07:30','4':'','5':'','9':'','10':'','11':'','12':'','14':'TEST staged shift'};

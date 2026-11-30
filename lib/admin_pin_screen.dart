@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Additional password for TEST read-only administrators. Server verifies it.
+/// Additional password for production administrators. Server verifies it.
 class AdminPinScreen extends StatefulWidget {
   const AdminPinScreen({super.key, required this.adminEmail, required this.verify});
   final String adminEmail;
@@ -58,7 +58,7 @@ class _AdminPinScreenState extends State<AdminPinScreen> {
           Text(widget.adminEmail, textAlign: TextAlign.center),
           const SizedBox(height: 16),
           const Text('Після входу через Google введіть персональний пароль. '
-              'Адміністратори можуть лише читати TEST-таблиці.'),
+              'Адміністратори можуть додавати та редагувати записи. Історія дій доступна лише власнику.'),
           const SizedBox(height: 16),
           TextField(
             controller: controller,

@@ -1,5 +1,5 @@
 import 'work_hours_sort.dart' show compareSortNames;
-/// Reference values for TEST write forms, retrieved from the same authorized
+/// Reference values for production write forms, retrieved from the same authorized
 /// Google Apps Script API as all accounting records. No mutation is performed.
 class LookupSpec {
   final int formColumn;

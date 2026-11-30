@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// TEST-only connectivity checks. Never issue create, update, or delete.
+/// Local-only connectivity checks. Never issue create, update, or delete.
 class ReadOnlyTab {
   final String book;
   final String tab;
@@ -59,7 +59,7 @@ String _safeError(Object exception) {
   return 'Помилка мережі або відповіді';
 }
 
-/// Inspect a single existing row in every TEST sheet.
+/// Inspect a single existing row in every original sheet.
 /// Empty data is not confused with an API failure.
 Future<List<TabCheckResult>> checkReadOnlyTabs(
   Future<Map<String, dynamic>> Function(ReadOnlyTab tab) read, {
@@ -147,7 +147,7 @@ class _ReadOnlyDiagnosticsScreenState
   Widget build(BuildContext context) {
     final successes = _results.where((item) => item.accessible).length;
     return Scaffold(
-      appBar: AppBar(title: const Text('Діагностика TEST')),
+      appBar: AppBar(title: const Text('Діагностика оригіналів')),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'edit_reference_data.dart';
 
 /// Values verified against the reference spreadsheets on 2026-11-25.
-/// The current server can replace this snapshot with live TEST metadata.
+/// The current server can replace this snapshot with live original metadata.
 class SheetPresentation {
   final Map<String, Color> objects, operations, buyers, categories;
   final List<String> advanceMonths, paidMonths;

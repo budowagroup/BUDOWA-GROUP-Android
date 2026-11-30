@@ -34,21 +34,21 @@ void main() {
       await tester.pumpAndSettle();
     }
     await openEditor(null);
-    await save('Додати у TEST-таблицю');
+    await save('Додати в оригінальну таблицю');
     expect(saves.single['3'], '07:30');
     expect(saves.single['4'], '');
     expect(saves.single['5'], '');
 
     await openEditor(5);
     await tester.enterText(field('Перерва (год)'), '0,5');
-    await save('Зберегти зміни у TEST');
+    await save('Зберегти зміни');
     expect(saves[1]['4'], '');
     expect(saves[1]['5'], '0.5');
 
     row[5] = '0,5';
     await openEditor(5);
     await tester.enterText(field('Кінець'), '16:00');
-    await save('Зберегти зміни у TEST');
+    await save('Зберегти зміни');
     expect(saves[2]['3'], '07:30');
     expect(saves[2]['4'], '16:00');
     expect(saves[2]['5'], '0.5');

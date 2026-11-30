@@ -1,42 +1,53 @@
-/// Only the two known TEST workbooks can authorize writes.
-const expectedTestBooks = <String, String>{
-  'hours': '1pY6rcSlodNlXFRcu_UYqFnc9DB9zuIFFsoChX1Zmb_Y',
-  'finance': '1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk',
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+
+/// SHA-256 fingerprints of the two known original workbook IDs.
+const expectedLiveBookDigests = <String, String>{
+  'hours': '528dd0f7a7256b68055dc28457a37620edd35f659f8d7c9b08d4aaa25b7524e0',
+  'finance': '8fa07b6adeec90c9b3ee3b77157e00938a8ebcff6afed534f2cfd2d91a7859f1',
 };
 
-/// Server health contract for the BUDOWA GROUP Android TEST client.
+/// Server health contract for the BUDOWA GROUP Android production client.
 /// Older API v0.4 responses default to read-only.
 class ApiHealthStatus {
   final String role;
   final String version;
   final String dataSource;
-  final bool canWriteTest;
+  final bool canWriteLive;
   final bool canWriteOpenWorkHours;
 
   const ApiHealthStatus({
     required this.role,
     required this.version,
     required this.dataSource,
-    required this.canWriteTest,
+    required this.canWriteLive,
     this.canWriteOpenWorkHours = false,
   });
 
-  factory ApiHealthStatus.fromResponse(Map<String, dynamic> response) {
+  factory ApiHealthStatus.fromResponse(
+    Map<String, dynamic> response, {
+    Map<String, String> expectedBookDigests = expectedLiveBookDigests,
+  }) {
     final role = response['role'];
     if (response['ok'] != true || (role != 'owner' && role != 'admin')) {
       throw const FormatException('Некоректні права доступу в API');
     }
 
     final capabilities = response['capabilities'];
-    final books = response['testBooks'];
+    final books = response['liveBooks'];
     final verifiedBooks = books is Map &&
-        expectedTestBooks.entries.every((entry) => books[entry.key] == entry.value);
-    final isCurrentVersion = response['version'] == '0.8';
+        expectedBookDigests.length == 2 &&
+        ['hours', 'finance'].every((key) =>
+            books[key] is String &&
+            sha256.convert(utf8.encode(books[key] as String)).toString() ==
+                expectedBookDigests[key]);
+    final isCurrentVersion = response['version'] == '1.0' &&
+        response['environment'] == 'production';
     final authorizedRole = role == 'owner' ||
         (role == 'admin' && response['adminPinVerified'] == true &&
          response['adminPinRequired'] == false);
     final canWrite = isCurrentVersion && verifiedBooks && authorizedRole &&
-        response['dataSource'] == 'BG TEST Android API' &&
+        response['dataSource'] == 'BG Production Android API' &&
         capabilities is Map &&
         capabilities['write'] == true &&
         capabilities['create'] == true &&
@@ -49,16 +60,16 @@ class ApiHealthStatus {
         : 'невідома';
 
     // A legacy API may not report its source. Never guess the workbook.
-    final dataSource = response['dataSource'] == 'BG TEST Android API' &&
-        (!isCurrentVersion || verifiedBooks)
-        ? 'BG TEST Android API'
+    final dataSource = response['dataSource'] == 'BG Production Android API' &&
+        (isCurrentVersion && verifiedBooks)
+        ? 'BG Production Android API'
         : 'не підтверджено';
 
     return ApiHealthStatus(
       role: role,
       version: version,
       dataSource: dataSource,
-      canWriteTest: canWrite,
+      canWriteLive: canWrite,
       canWriteOpenWorkHours: canWrite &&
           capabilities['openWorkHours'] == true,
     );

@@ -28,14 +28,14 @@ assert.ok(scopes.includes('https://www.googleapis.com/auth/script.external_reque
   'Google ID-token validation requires UrlFetchApp');
 assert.ok(!scopes.includes('https://www.googleapis.com/auth/spreadsheets.readonly'),
   'Read-only Sheets scope is insufficient for CREATE/UPDATE');
-assert.ok(source.includes("getProperty('ENABLE_TEST_WRITES') === 'true'"),
+assert.ok(source.includes("getProperty('ENABLE_LIVE_WRITES') === 'true'"),
   'Write permission must default to disabled');
 assert.ok(source.includes("role !== 'owner'"),
   'Only owner may read audit history');
 assert.ok(source.includes("writesEnabled && adminVerified && (role === 'owner' || role === 'admin')"),
-  'Owner or verified admin must satisfy the TEST write flag');
-assert.ok(!source.includes('1Dk5qsoBVcHfPBIhmsFuKw7mezYZ1HMBir0luChjYRpI'),
-  'Original employee-hours book must never be a backend write target');
-assert.ok(!source.includes('1DFvgdekEnL-ewhhDVfBTuiDcxSRvN5RPfx1OYfYVC3Y'),
-  'Original finance book must never be a backend write target');
-console.log('PASS TEST-only Apps Script manifest and deployment gates');
+  'Owner or verified admin must satisfy the production write flag');
+assert.ok(!source.includes('1pY6rcSlodNlXFRcu_UYqFnc9DB9zuIFFsoChX1Zmb_Y'),
+  'TEST hours book must never be a production write target');
+assert.ok(!source.includes('1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk'),
+  'TEST finance book must never be a production write target');
+console.log('PASS production Apps Script manifest and deployment gates');

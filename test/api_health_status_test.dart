@@ -1,156 +1,75 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:budowa_group/api_health_status.dart';
 
-void main() {
-  test('unfinished work hours require explicit server capability and verified TEST access', () {
-    final response = <String,dynamic>{
-      'ok': true, 'role': 'owner', 'version': '0.8',
-      'testBooks': expectedTestBooks, 'dataSource': 'BG TEST Android API',
-      'capabilities': {'write': true, 'create': true, 'update': true},
-    };
-    expect(ApiHealthStatus.fromResponse(response).canWriteOpenWorkHours, isFalse);
-    response['capabilities']['openWorkHours'] = true;
-    expect(ApiHealthStatus.fromResponse(response).canWriteOpenWorkHours, isTrue);
-    response['testBooks'] = {...expectedTestBooks, 'hours': 'other'};
-    expect(ApiHealthStatus.fromResponse(response).canWriteOpenWorkHours, isFalse);
-  });
+const fakeBooks = {'hours': 'mock-hours-live', 'finance': 'mock-finance-live'};
+final fakeDigests = fakeBooks.map((key,value) =>
+    MapEntry(key, sha256.convert(utf8.encode(value)).toString()));
+ApiHealthStatus verify(Map<String,dynamic> response) =>
+    ApiHealthStatus.fromResponse(response,expectedBookDigests:fakeDigests);
 
-  test('v0.4 health has no write permission or confirmed source', () {
-    final health = ApiHealthStatus.fromResponse({
-      'ok': true, 'role': 'owner', 'version': '0.4',
-    });
-    expect(health.canWriteTest, isFalse);
-    expect(health.dataSource, 'не підтверджено');
-    expect(health.version, '0.4');
-  });
+Map<String,dynamic> valid({String role='owner'}) => {
+  'ok':true,'role':role,'version':'1.0','environment':'production',
+  'liveBooks':fakeBooks,'dataSource':'BG Production Android API',
+  'adminPinVerified':true,'adminPinRequired':false,
+  'capabilities':{'write':true,'create':true,'update':true,'openWorkHours':true},
+};
 
-  test('v0.5 owner is read-only in this APK', () {
-    final health = ApiHealthStatus.fromResponse({
-      'ok': true, 'role': 'owner', 'version': '0.5',
-      'dataSource': 'BG TEST Android API',
-      'capabilities': {'write': true, 'create': true, 'update': true},
-    });
-    expect(health.canWriteTest, isFalse);
-    expect(health.dataSource, 'BG TEST Android API');
+void main(){
+  test('default production fingerprints reject mock books',(){
+    expect(ApiHealthStatus.fromResponse(valid()).canWriteLive,isFalse);
+    expect(ApiHealthStatus.fromResponse(valid()).dataSource,'не підтверджено');
+    expect(expectedLiveBookDigests.keys.toSet(), {'hours','finance'});
+    expect(expectedLiveBookDigests.values.every((x)=>RegExp(r'^[a-f0-9]{64}$').hasMatch(x)),true);
   });
-
-  test('v0.6 owner is read-only in this APK', () {
-    final health = ApiHealthStatus.fromResponse({
-      'ok': true, 'role': 'owner', 'version': '0.6',
-      'dataSource': 'BG TEST Android API',
-      'capabilities': {'write': true, 'create': true, 'update': true},
-    });
-    expect(health.canWriteTest, isFalse);
-  });
-
-  test('legacy admin is read-only despite server write flags', () {
-    final health = ApiHealthStatus.fromResponse({
-      'ok': true, 'role': 'admin', 'version': '0.5',
-      'dataSource': 'BG TEST Android API',
-      'capabilities': {'write': true, 'create': true, 'update': true},
-    });
-    expect(health.canWriteTest, isFalse);
-  });
-
-  test('v0.8 admin requires verified PIN, both TEST IDs, and all capabilities', () {
-    final response = <String, dynamic>{
-      'ok': true, 'role': 'admin', 'version': '0.8',
-      'testBooks': expectedTestBooks,
-      'dataSource': 'BG TEST Android API',
-      'adminPinVerified': true, 'adminPinRequired': false,
-      'capabilities': {'write': true, 'create': true, 'update': true},
-    };
-    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isTrue);
-    response['adminPinVerified'] = false;
-    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
-    response['adminPinVerified'] = true;
-    response['adminPinRequired'] = true;
-    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
-    response['adminPinRequired'] = false;
-    response['capabilities'] = {'write': true, 'create': true, 'update': false};
-    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
-    response['capabilities'] = {'write': true, 'create': true, 'update': true};
-    response['version'] = '0.6';
-    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
-  });
-
-  test('v0.8 owner requires explicit TEST caps and IDs but not an admin PIN', () {
-    final health = ApiHealthStatus.fromResponse({
-      'ok': true, 'role': 'owner', 'version': '0.8',
-      'testBooks': expectedTestBooks,
-      'dataSource': 'BG TEST Android API',
-      'capabilities': {'write': true, 'create': true, 'update': true},
-    });
-    expect(health.canWriteTest, isTrue);
-  });
-
-  test('wrong or missing TEST workbook IDs prevent any write', () {
-    for (final role in ['owner', 'admin']) {
-      final r = <String, dynamic>{
-        'ok': true, 'role': role, 'version': '0.8',
-        'dataSource': 'BG TEST Android API',
-        'adminPinVerified': true, 'adminPinRequired': false,
-        'capabilities': {'write': true, 'create': true, 'update': true},
-      };
-      expect(ApiHealthStatus.fromResponse(r).canWriteTest, isFalse);
-      r['testBooks'] = {...expectedTestBooks, 'finance': 'other-workbook'};
-      expect(ApiHealthStatus.fromResponse(r).canWriteTest, isFalse);
-      r['testBooks'] = expectedTestBooks;
-      expect(ApiHealthStatus.fromResponse(r).canWriteTest, isTrue);
-      r['version'] = '0.7';
-      expect(ApiHealthStatus.fromResponse(r).canWriteTest, isFalse);
+  test('owner permits writes only with exact live IDs and production version',(){
+    final response=valid();
+    expect(verify(response).canWriteLive,isTrue);
+    for(final invalid in [
+      {'environment':'test'}, {'version':'0.8'}, {'dataSource':'BG TEST Android API'},
+      {'liveBooks':{}},
+      {'liveBooks':{...fakeBooks,'finance':'wrong'}},
+      {'liveBooks':{...fakeBooks,'hours':'wrong'}},
+    ]){
+      final h=verify({...response,...invalid});
+      expect(h.canWriteLive,isFalse);
+      expect(h.dataSource,'не підтверджено');
     }
   });
-
-  test('partial flags fail closed', () {
-    for (final flags in [
-      {'write': true, 'create': true},
-      {'write': true, 'update': true},
-      {'write': true, 'create': true, 'update': false},
-      <String, bool>{},
-    ]) {
-      final health = ApiHealthStatus.fromResponse({
-        'ok': true, 'role': 'owner', 'version': '0.8',
-        'testBooks': expectedTestBooks,
-        'dataSource': 'BG TEST Android API', 'capabilities': flags,
-      });
-      expect(health.canWriteTest, isFalse);
-    }
-  });
-
-  test('owner cannot write through an unrecognized TEST server source', () {
-    final response = {
-      'ok': true,
-      'role': 'owner',
-      'version': '0.5',
-      'dataSource': 'UNKNOWN',
-      'capabilities': {'write': true, 'create': true, 'update': true},
-    };
-    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
-    response['dataSource'] = 'BG TEST Android API';
-    response['version'] = '0.4';
-    expect(ApiHealthStatus.fromResponse(response).canWriteTest, isFalse);
-  });
-
-  test('unrecognized roles or failed health cannot authorize access', () {
-    for (final role in ['viewer', 'none', null]) {
-      expect(
-        () => ApiHealthStatus.fromResponse({'ok': true, 'role': role}),
-        throwsFormatException,
-      );
-    }
-    expect(
-      () => ApiHealthStatus.fromResponse({'ok': false, 'role': 'owner'}),
-      throwsFormatException,
-    );
-  });
-
-  test('unknown version or source are labeled unverified', () {
-    final health = ApiHealthStatus.fromResponse({
-      'ok': true, 'role': 'owner',
-      'version': '0.5<bad>', 'dataSource': 'LIVE',
+  test('legacy TEST server cannot authorize reading or writing originals',(){
+    final health=verify({
+      'ok':true,'role':'owner','version':'0.8','dataSource':'BG TEST Android API',
+      'testBooks':{'hours':'1pY6rcSlodNlXFRcu_UYqFnc9DB9zuIFFsoChX1Zmb_Y','finance':'1l5eB0EafcIBfwosO_o5s6TYiUOvqek6uuo037DoHeGk'},
+      'capabilities':{'write':true,'create':true,'update':true},
     });
-    expect(health.version, 'невідома');
-    expect(health.dataSource, 'не підтверджено');
+    expect(health.canWriteLive,isFalse);
+    expect(health.dataSource,'не підтверджено');
+  });
+  test('production admins require personal PIN and complete server flags',(){
+    final response=valid(role:'admin');
+    expect(verify(response).canWriteLive,isTrue);
+    expect(verify({...response,'adminPinVerified':false}).canWriteLive,isFalse);
+    expect(verify({...response,'adminPinRequired':true}).canWriteLive,isFalse);
+    for(final flags in [
+      {'write':true,'create':true}, {'write':true,'update':true},
+      {'write':false,'create':true,'update':true}, <String,bool>{},
+    ]){
+      final h=verify({...response,'capabilities':flags});
+      expect(h.canWriteLive,isFalse);
+      expect(h.canWriteOpenWorkHours,isFalse);
+    }
+  });
+  test('unfinished shifts require explicit capability',(){
+    final response=valid();
+    expect(verify(response).canWriteOpenWorkHours,isTrue);
+    response['capabilities']['openWorkHours']=false;
+    expect(verify(response).canWriteOpenWorkHours,isFalse);
+  });
+  test('unauthorized roles or failed health are denied',(){
+    for(final r in ['viewer','none',null]){
+      expect(()=>verify({...valid(),'role':r}),throwsFormatException);
+    }
+    expect(()=>verify({...valid(),'ok':false}),throwsFormatException);
   });
 }
