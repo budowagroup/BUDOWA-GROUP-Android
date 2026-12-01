@@ -31,6 +31,15 @@ jobs:
           channel: stable
           flutter-version: '3.50.0'
           cache: true
+      - name: Select Java 21 for Android release lint
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Configure Flutter to use the selected JDK
+        run: |
+          java -version
+          flutter config --jdk-dir="$JAVA_HOME"
       - name: Generate Android scaffold
         run: flutter create --platforms=android --project-name budowa_group --org group.budowa .
       - name: Enable network access in the release manifest
