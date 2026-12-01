@@ -13,7 +13,7 @@ Map<String,dynamic> valid({String role='owner'}) => {
   'ok':true,'role':role,'version':'1.0','environment':'production',
   'liveBooks':fakeBooks,'dataSource':'BG Production Android API',
   'adminPinVerified':true,'adminPinRequired':false,
-  'capabilities':{'write':true,'create':true,'update':true,'openWorkHours':true},
+  'capabilities':<String,dynamic>{'write':true,'create':true,'update':true,'openWorkHours':true},
 };
 
 void main(){
