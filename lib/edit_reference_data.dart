@@ -38,13 +38,13 @@ List<LookupSpec> lookupSpecsFor(String book, String tab) {
 }
 
 Map<String, Object> lookupReadRequest(
-  String book, String tab, int start,
+  String book, String tab, int start, {int limit = 100}
 ) => {
   'action': 'read',
   'book': book,
   'tab': tab,
   'start': start,
-  'limit': 100,
+  'limit': limit,
 };
 
 /// Fetch every page of the small reference tables, retaining exact spelling.
@@ -56,36 +56,38 @@ Future<Map<int, List<String>>> loadLookupOptions(
 ) async {
   final specs = lookupSpecsFor(book, tab);
   final cached = <String, List<List<dynamic>>>{};
-  const pageSize = 100;
-  const maxPages = 5;
+  final unique = <String,LookupSpec>{};
+  final bounds = <String,int>{};
   for (final spec in specs) {
     final key = '${spec.book}/${spec.tab}';
-    if (cached.containsKey(key)) continue;
+    unique[key] = spec;
+    final bound = spec.lastRow ?? 503;
+    if (bound > (bounds[key] ?? 0)) bounds[key] = bound;
+  }
+  // Independent reference tabs can be loaded at the same time. Read only
+  // the ranges actually used by the Google Sheets validation rules.
+  await Future.wait(unique.entries.map((entry) async {
+    final spec = entry.value;
     final collected = <List<dynamic>>[];
+    final last = bounds[entry.key]!;
     var start = 4;
-    var finished = false;
-    for (var page = 0; page < maxPages; page++) {
-      final response = await read(lookupReadRequest(spec.book, spec.tab, start));
+    while (start <= last) {
+      final remain = last - start + 1;
+      final limit = remain < 100 ? remain : 100;
+      final response = await read(lookupReadRequest(spec.book,spec.tab,start,limit:limit));
       if (response['ok'] != true) {
         throw const FormatException('Сервер не підтвердив довідник');
       }
       final raw = response['rows'];
-      if (raw is! List || raw.any((item) => item is! List)) {
+      if (raw is! List || raw.length > limit || raw.any((item) => item is! List)) {
         throw const FormatException('Некоректні дані довідника');
       }
-      final portion = raw.cast<List>();
-      collected.addAll(portion.map((row) => List<dynamic>.from(row)));
-      if (portion.length < pageSize) {
-        finished = true;
-        break;
-      }
-      start += pageSize;
+      collected.addAll(raw.cast<List>().map((row) => List<dynamic>.from(row)));
+      if (raw.length < limit) break;
+      start += raw.length;
     }
-    if (!finished) {
-      throw const FormatException('Довідник перевищує безпечний ліміт');
-    }
-    cached[key] = collected;
-  }
+    cached[entry.key] = collected;
+  }));
   final result = <int, List<String>>{};
   for (final spec in specs) {
     final source = cached['${spec.book}/${spec.tab}']!;
@@ -124,3 +126,4 @@ Future<Map<int, List<String>>> loadLookupOptions(
 // Exact current validation values in K/M of the reference spreadsheet.
 const paymentMonths = ['СЕРПЕНЬ 2026', 'ВЕРЕСЕНЬ 2026', 'ЖОВТЕНЬ 2026',
   'ЛИСТОПАД 2026', 'ГРУДЕНЬ 2026'];
+

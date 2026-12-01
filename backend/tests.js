@@ -214,3 +214,24 @@ test('health identifies both fixed simulated production workbook IDs',()=>{
   assert.equal(r.liveBooks?.finance,'PRIVATE_ORIGINAL_FINANCE_ID');
 });
 console.log('Backend tests passed: '+count);
+
+
+// Performance contract: the new client can use one authenticated round trip.
+test('bulk read advertises 500 rows while legacy requests remain capped at 100',()=>{
+  assert.equal(call({idToken:'owner',action:'health'}).capabilities.maxReadRows,500);
+  assert.equal(call({idToken:'owner',action:'read',book:'hours',tab:'Робочі години',limit:101}).error,'INVALID_PAGE');
+  assert.equal(call({idToken:'owner',action:'read',book:'hours',tab:'Робочі години',limit:500,bulkRead:true}).ok,true);
+  assert.equal(call({idToken:'owner',action:'read',book:'hours',tab:'Робочі години',limit:501,bulkRead:true}).error,'INVALID_PAGE');
+});
+test('one bulk read includes health and employee styles only for authorized hours reads',()=>{
+  const old=ctx.bgFormattedRead_; const seen=[];
+  ctx.bgFormattedRead_=req=>{seen.push(req.tab);return {rows:[['example']],cellStyles:[[['#FFFFFF','#000000']]]};};
+  const req={idToken:'owner',action:'read',book:'hours',tab:'Робочі години',limit:500,bulkRead:true,includeHealth:true,includeEmployees:true,includeCellStyles:true};
+  const result=call(req);
+  assert.equal(result.ok,true);assert.equal(result.health.role,'owner');assert.equal(result.health.capabilities.maxReadRows,500);
+  assert.deepEqual(result.employeePage.rows,[['example']]);assert.deepEqual(seen,['Робочі години','Працівники']);
+  assert.equal(call({...req,idToken:'stranger'}).error,'FORBIDDEN');
+  ctx.bgAdminSessionValid_=()=>false;
+  assert.equal(call({...req,idToken:'admin'}).error,'ADMIN_PIN_REQUIRED');
+  ctx.bgAdminSessionValid_=()=>true;ctx.bgFormattedRead_=old;
+});

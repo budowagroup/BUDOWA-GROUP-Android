@@ -9,6 +9,7 @@ class SheetCellStyle {
 
 /// Identity keyed: sorting or filtering does not detach colors from records.
 class SheetCellStyles {
+  static final _hexColor = RegExp(r'^#[0-9a-fA-F]{6}$');
   final Map<List<String>, List<SheetCellStyle>> _rows = Map.identity();
   SheetCellStyles();
   factory SheetCellStyles.fromPage(List<List<String>> rows, Object? raw) =>
@@ -17,7 +18,7 @@ class SheetCellStyles {
     if (raw is! List || raw.length != rows.length) return false;
     final parsed = <List<SheetCellStyle>>[];
     Color? color(Object? hex) => hex is String &&
-        RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(hex)
+        _hexColor.hasMatch(hex)
       ? Color(0xFF000000 | int.parse(hex.substring(1),radix:16)) : null;
     for (var i=0;i<rows.length;i++) {
       final line=raw[i];
@@ -154,3 +155,4 @@ class SheetCell extends StatelessWidget {
       style:TextStyle(color:style.foreground,fontSize:fontSize,fontWeight:bold?FontWeight.w700:FontWeight.normal)),
   );
 }
+

@@ -11,6 +11,8 @@ import 'sheet_presentation.dart';
 import 'work_hours_sort.dart';
 import 'operations_sort.dart';
 import 'dart:convert';
+import 'dart:async';
+import 'paged_sheet_sync.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
@@ -29,7 +31,20 @@ class BudowaApp extends StatefulWidget {
   State<BudowaApp> createState() => _BudowaAppState();
 }
 
-class _BudowaAppState extends State<BudowaApp> {
+class _SheetSnapshot {
+  final List<List<String>> rows;
+  final List<int> rowNumbers;
+  final SheetCellStyles styles;
+  final SheetPresentation palette;
+  final Map<String,bool> workers;
+  final Map<String,Color> workerColors;
+  final bool exact;
+  final DateTime syncedAt;
+  const _SheetSnapshot(this.rows,this.rowNumbers,this.styles,this.palette,
+      this.workers,this.workerColors,this.exact,this.syncedAt);
+}
+
+class _BudowaAppState extends State<BudowaApp> with WidgetsBindingObserver {
   // This State sits above the MaterialApp it creates: use its navigator key.
   final navigation = AppNavigationController();
   late final GoogleSignIn google = GoogleSignIn(
@@ -45,11 +60,80 @@ class _BudowaAppState extends State<BudowaApp> {
   String? error;
   bool busy = false;
   bool showLaunchSplash = true;
+  final _syncGate = SheetSyncGate();
+  final _httpClient = http.Client();
+  final _snapshots = <(String,String),_SheetSnapshot>{};
+  Timer? _refreshTimer;
+  DateTime? lastSync;
+  int maxReadRows = 100;
+  bool _foreground = true;
+
+  void _autoRefresh() {
+    if (!mounted || !_foreground || busy || token == null ||
+        _syncGate.active || (navigation.navigatorKey.currentState?.canPop() ?? false)) return;
+    unawaited(load());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) _autoRefresh();
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _syncGate.cancel();
+    _httpClient.close();
+    super.dispose();
+  }
+
+  void _showSnapshot(_SheetSnapshot? snapshot) {
+    rows = snapshot?.rows ?? [];
+    sheetRowNumbers = snapshot?.rowNumbers ?? [];
+    cellStyles = snapshot?.styles ?? SheetCellStyles();
+    presentation = snapshot?.palette ?? SheetPresentation.snapshot;
+    employeeActive = snapshot?.workers ?? {};
+    employeeColors = snapshot?.workerColors ?? {};
+    exactCellStyles = snapshot?.exact ?? false;
+    lastSync = snapshot?.syncedAt;
+  }
+
+  void _selectTable(String selectedBook,String selectedTab) {
+    setState(() {
+      _syncGate.cancel();
+      book = selectedBook;
+      tab = selectedTab;
+      error = null;
+      _showSnapshot(_snapshots[(book,tab)]);
+    });
+    unawaited(load());
+  }
+
+  void _clearSessionData() {
+    _syncGate.cancel();
+    _snapshots.clear();
+    _showSnapshot(null);
+    account = null; token = null; role = null;
+    apiVersion = null; apiDataSource = null; adminSession = null;
+    canWriteLive = false; maxReadRows = 100;
+    workHoursSort = WorkHoursSort.date; workHoursFilterKey = null;
+    operationsSort = OperationsSort.date; operationsFilterKey = null;
+  }
+
+  String _syncTime(DateTime time) {
+    String pad(int n) => n.toString().padLeft(2,'0');
+    return '${pad(time.day)}.${pad(time.month)}.${time.year} '
+        '${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}';
+  }
 
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 1600), () {
+    WidgetsBinding.instance.addObserver(this);
+    _refreshTimer = Timer.periodic(const Duration(seconds:60), (_) => _autoRefresh());
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
       if (mounted) setState(() => showLaunchSplash = false);
     });
   }
@@ -140,7 +224,7 @@ class _BudowaAppState extends State<BudowaApp> {
         ? FinanceTabDraftForm(tab: selectedTab) : HoursTabDraftForm(tab: selectedTab));
       return;
     }
-    setState(() { busy = true; error = null; });
+    setState(() { _syncGate.cancel(); busy = true; error = null; });
     try {
       final tokenValue = (await activeAccount.authentication).idToken;
       if (tokenValue == null) throw Exception('Не вдалося оновити авторизацію');
@@ -185,20 +269,24 @@ class _BudowaAppState extends State<BudowaApp> {
         : expectedEditableFields(testFields(selectedBook, selectedTab), existing);
     final activeAccount = account;
     if (activeAccount == null) return;
-    setState(() { busy = true; error = null; });
+    setState(() { _syncGate.cancel(); busy = true; error = null; });
     try {
       final tokenValue = (await activeAccount.authentication).idToken;
       if (tokenValue == null) throw Exception('Не вдалося оновити авторизацію');
-      final check = ApiHealthStatus.fromResponse(
-          await request({'action':'health'},tokenValue));
+      final preparation = await Future.wait<Object>([
+        request({'action':'health'},tokenValue),
+        loadLookupOptions(selectedBook, selectedTab,
+          (payload) => request(payload, tokenValue)),
+        readPresentation(selectedBook, selectedTab, tokenValue),
+      ]);
+      final check = ApiHealthStatus.fromResponse(preparation[0] as Map<String,dynamic>);
       if (!check.canWriteLive) {
         if (mounted) setState(() => canWriteLive = false);
         throw Exception('Сервер не дозволив Запис. Перевірте Apps Script.');
       }
       final options = retainOriginalReferences(selectedBook, selectedTab,
-        await loadLookupOptions(selectedBook, selectedTab,
-          (payload) => request(payload, tokenValue)), existing);
-      final palette = await readPresentation(selectedBook, selectedTab, tokenValue);
+        preparation[1] as Map<int,List<String>>, existing);
+      final palette = preparation[2] as SheetPresentation;
       applyMonthOptions(selectedBook, selectedTab, options, palette);
       if (!mounted || account != activeAccount) return;
       setState(() => presentation = palette);
@@ -246,12 +334,11 @@ class _BudowaAppState extends State<BudowaApp> {
           },
         ),
       );
-      if (updated == true && mounted) {
-        await load();
-        if (!mounted) return;
-        navigation.showMessage(error == null
-            ? 'Запис збережено та дані оновлено.'
-            : 'Запис збережено. Оновлення списку не вдалося — натисніть «Оновити».');
+      if (updated == true && mounted && account == activeAccount) {
+        // Formulas may recalculate other rows and other tabs. Never guess results.
+        setState(() { _snapshots.clear(); busy = false; });
+        navigation.showMessage('Запис збережено. Дані оновлюються у фоні.');
+        unawaited(load());
       }
     } catch (exception) {
       if (mounted) setState(() => error = '$exception');
@@ -475,8 +562,10 @@ class _BudowaAppState extends State<BudowaApp> {
     // Apps Script ContentService returns a 302 after POST. Dart does not
     // automatically follow 302 redirects for POST, so fetch the response
     // from Google's one-time content URL using GET (without the ID token).
-    final client = http.Client();
-    try {
+    final client = _httpClient;
+    final requestAccount = account;
+    final requestSession = adminSession;
+    {
       final postRequest = http.Request('POST', uri)
         ..headers['Content-Type'] = 'text/plain;charset=utf-8'
         ..body = jsonEncode({
@@ -511,15 +600,19 @@ class _BudowaAppState extends State<BudowaApp> {
         throw Exception('Некоректна відповідь API');
       }
       if (decoded['ok'] != true) {
-        if (decoded['error'] == 'ADMIN_PIN_REQUIRED') {
-          adminSession = null;
-          if (mounted) setState(() => canWriteLive = false);
+        if (const {'ADMIN_PIN_REQUIRED','FORBIDDEN','TOKEN_REJECTED',
+          'INVALID_TOKEN','ENVIRONMENT_MISMATCH'}.contains(decoded['error']) &&
+          mounted && requestAccount != null && identical(account,requestAccount) &&
+          requestSession == adminSession) {
+          setState(() {
+            _clearSessionData();
+            busy = false;
+            error = 'Доступ не підтверджено. Увійдіть повторно.';
+          });
         }
         throw Exception('${decoded['error'] ?? 'API_ERROR'}');
       }
       return decoded;
-    } finally {
-      client.close();
     }
   }
 
@@ -586,15 +679,15 @@ class _BudowaAppState extends State<BudowaApp> {
         apiVersion = health.version;
         apiDataSource = health.dataSource;
         canWriteLive = health.canWriteLive;
+        maxReadRows = health.maxReadRows;
       });
       await load();
     } catch (e) {
       await google.signOut();
       adminSession = null;
       if (mounted) setState(() {
-        account = null; token = null; role = null;
-        apiVersion = null; apiDataSource = null;
-        canWriteLive = false; error = '$e';
+        _clearSessionData();
+        error = '$e';
       });
     } finally {
       if (mounted) setState(() => busy = false);
@@ -602,108 +695,122 @@ class _BudowaAppState extends State<BudowaApp> {
   }
 
   Future<void> load() async {
-    final t = token;
-    if (t == null) return;
-    setState(() { busy = true; error = null; });
+    final currentAccount = account;
+    if (token == null || currentAccount == null) return;
+    final revision = _syncGate.begin();
+    if (revision == null) return;
+    final selectedBook = book;
+    final selectedTab = tab;
+    bool current() => mounted && _syncGate.isCurrent(revision) &&
+        identical(account,currentAccount) && book == selectedBook && tab == selectedTab;
+    setState(() { error = null; });
     try {
-      final selectedBook = book;
-      final selectedTab = tab;
-      final currentAccount = account;
-      if (currentAccount == null) return;
-      final currentAuth = await currentAccount.authentication;
-      final freshToken = currentAuth.idToken;
+      final freshToken = (await currentAccount.authentication).idToken;
       if (freshToken == null) throw Exception('Не вдалося оновити Google ID Token. Увійдіть повторно.');
-      final healthResponse = await request({'action':'health'},freshToken);
-      final refreshed = ApiHealthStatus.fromResponse(healthResponse);
-      if (!mounted || account != currentAccount || book != selectedBook ||
-          tab != selectedTab) return;
-      if (refreshed.role != role || refreshed.dataSource != 'BG Production Android API') {
-        setState(() => canWriteLive = false);
-        throw Exception('Права доступу змінено. Увійдіть повторно.');
+      if (!current()) return;
+      void acceptHealth(Map<String,dynamic> response) {
+        final ApiHealthStatus status;
+        try {
+          status = ApiHealthStatus.fromResponse(response);
+        } catch (_) {
+          setState(() {
+            _clearSessionData();
+            error = 'Не підтверджено права доступу. Увійдіть повторно.';
+          });
+          rethrow;
+        }
+        if (status.role != role || status.dataSource != 'BG Production Android API' ||
+            (role == 'admin' && response['adminPinVerified'] != true)) {
+          setState(() {
+            _clearSessionData();
+            error = 'Права доступу змінено. Увійдіть повторно.';
+          });
+          throw StateError('Права доступу змінено');
+        }
+        // Permissions are never cached with records.
+        setState(() {
+          canWriteLive = status.canWriteLive;
+          apiVersion = status.version;
+          apiDataSource = status.dataSource;
+          maxReadRows = status.maxReadRows;
+        });
       }
-      setState(() {
-        canWriteLive = refreshed.canWriteLive;
-        apiVersion = refreshed.version;
-        apiDataSource = refreshed.dataSource;
-      });
-      if (role == 'admin' && healthResponse['adminPinVerified'] != true) {
-        adminSession = null;
-        throw Exception('Сесію адміністратора завершено. Вийдіть і увійдіть із PIN.');
+      if (maxReadRows != 500) {
+        final health = await request({'action':'health'},freshToken);
+        if (!current()) return;
+        acceptHealth(health);
       }
-      // Read every record, including those after fully empty page blocks.
-      // v0.5 optionally tells us the last meaningful source row, reducing
-      // requests without losing the original physical row numbers.
-      const pageSize = 100;
-      const maxPages = 100; // Explicit cap: 10 000 source rows.
-      var startRow = selectedBook == 'finance' && selectedTab == 'Панель'
+      final firstRow = selectedBook == 'finance' && selectedTab == 'Панель'
           ? 3 : selectedTab == 'Розрахунок' ? 5 : 4;
+      final needsWorkers = selectedBook == 'hours' && selectedTab != 'Працівники';
+      final pageSize = maxReadRows;
+      final bulk = pageSize == 500;
+      Future<List<SheetReadPage>> readPages(int size,bool useBulk) =>
+        readSheetPages(startRow:firstRow,pageSize:size,isCurrent:current,
+          read:(start,limit,first) async {
+            final result = await request({
+              'action':'read','book':selectedBook,'tab':selectedTab,
+              'start':start,'limit':limit,
+              if (first) 'includeMeta':true,
+              if (first) 'includePresentation':true,
+              'includeCellStyles':true,
+              if (useBulk) 'bulkRead':true,
+              if (first && useBulk) 'includeHealth':true,
+              if (first && useBulk && needsWorkers) 'includeEmployees':true,
+            },freshToken);
+            if (first && useBulk && current()) {
+              final embedded = result['health'];
+              if (embedded is Map<String,dynamic>) {
+                acceptHealth(embedded);
+              } else {
+                // Deployment may have been rolled back while the app was open.
+                final health = await request({'action':'health'},freshToken);
+                if (current()) acceptHealth(health);
+              }
+            }
+            return result;
+          });
+      List<SheetReadPage> pages;
+      try {
+        pages = await readPages(pageSize,bulk);
+      } catch (e) {
+        if (!bulk || !current() || !e.toString().contains('INVALID_PAGE')) rethrow;
+        final health = await request({'action':'health'},freshToken);
+        if (!current()) return;
+        acceptHealth(health);
+        if (maxReadRows == 500) rethrow;
+        pages = await readPages(100,false);
+      }
+      if (!current()) return;
+      final first = pages.first.response;
+      final palette = SheetPresentation.fromResponse(first);
       final parsed = <List<String>>[];
       final rowNumbers = <int>[];
       final loadedStyles=SheetCellStyles();
       var allPagesStyled=true;
-      var reachedEnd = false;
-      int? lastDataRow;
-      var palette = presentation;
-      for (var page = 0; page < maxPages; page++) {
-        if (!mounted || account != currentAccount ||
-            book != selectedBook || tab != selectedTab) return;
-        final result = await request({
-          'action': 'read', 'book': selectedBook, 'tab': selectedTab,
-          'start': startRow, 'limit': pageSize,
-          if (page == 0 && apiVersion == '1.0') 'includeMeta': true,
-          if (page == 0) 'includePresentation': true,
-          'includeCellStyles': true,
-        }, freshToken);
-        if (page == 0) palette = SheetPresentation.fromResponse(result);
-        if (page == 0 && result['lastDataRow'] is int) {
-          lastDataRow = result['lastDataRow'] as int;
+      for (final page in pages) {
+        if(!loadedStyles.addPage(page.rows,page.styles)) allPagesStyled=false;
+        parsed.addAll(page.rows);
+        for (var i=0;i<page.rows.length;i++) {
+          rowNumbers.add(page.start+i);
         }
-        final raw = result['rows'];
-        if (raw is! List || raw.any((row) => row is! List)) {
-          throw const FormatException('Некоректний формат рядків API');
-        }
-        final portion = raw.map<List<String>>((row) =>
-          (row as List).map<String>((value) =>
-            value == null ? '' : '$value').toList()).toList();
-        if (lastDataRow != null && lastDataRow < startRow) {
-          reachedEnd = true;
-          break;
-        }
-        if (portion.isEmpty) {
-          reachedEnd = true;
-          break;
-        }
-        if(!loadedStyles.addPage(portion,result['cellStyles'])) allPagesStyled=false;
-        parsed.addAll(portion);
-        for (var i = 0; i < portion.length; i++) {
-          rowNumbers.add(startRow + i);
-        }
-        if (portion.length < pageSize ||
-            (lastDataRow != null &&
-                startRow + portion.length - 1 >= lastDataRow)) {
-          reachedEnd = true;
-          break;
-        }
-        startRow += portion.length;
-      }
-      if (!reachedEnd) {
-        throw const FormatException(
-          'Досягнуто межі 10000 рядків. Дані неповні — '
-          'потрібне збільшення ліміту.');
       }
       final activeMap=<String,bool>{};
       final workerColors=<String,Color>{};
       if(selectedBook=='hours') {
         var workers=parsed;
         var workerStyles=loadedStyles;
-        if(selectedTab!='Працівники') {
-          final response=await request({'action':'read','book':'hours','tab':'Працівники',
-            'start':4,'limit':50,'includeCellStyles':true},freshToken);
+        if(needsWorkers) {
+          final embedded = first['employeePage'];
+          final response = embedded is Map<String,dynamic> ? embedded :
+            await request({'action':'read','book':'hours','tab':'Працівники',
+              'start':4,'limit':50,'includeCellStyles':true},freshToken);
           final raw=response['rows'];
-          if(raw is List && raw.every((r)=>r is List)) {
-            workers=raw.map<List<String>>((r)=>(r as List).map<String>((v)=>v==null?'':'$v').toList()).toList();
-            workerStyles=SheetCellStyles.fromPage(workers,response['cellStyles']);
-          } else { workers=[]; workerStyles=SheetCellStyles(); }
+          if(raw is! List || raw.any((r)=>r is! List)) {
+            throw const FormatException('Некоректні дані працівників');
+          }
+          workers=raw.map<List<String>>((r)=>(r as List).map<String>((v)=>v==null?'':'$v').toList()).toList();
+          workerStyles=SheetCellStyles.fromPage(workers,response['cellStyles']);
         }
         for(final worker in workers) {
           final name=cell(worker,0);
@@ -713,11 +820,13 @@ class _BudowaAppState extends State<BudowaApp> {
             fallbackCellStyle('hours','Працівники',worker,0,palette).background;
         }
       }
-      if (mounted && account == currentAccount && book == selectedBook && tab == selectedTab) {
+      if (current()) {
+        final snapshot = _SheetSnapshot(parsed,rowNumbers,loadedStyles,palette,
+            activeMap,workerColors,allPagesStyled,DateTime.now());
         setState(() {
-          token = freshToken; rows = parsed; sheetRowNumbers = rowNumbers; presentation = palette;
-          cellStyles=loadedStyles; exactCellStyles=allPagesStyled;
-          employeeActive=activeMap; employeeColors=workerColors;
+          token = freshToken;
+          _snapshots[(selectedBook,selectedTab)] = snapshot;
+          _showSnapshot(snapshot);
           if (selectedBook == 'hours' && selectedTab == 'Робочі години' &&
               workHoursFilterKey != null &&
               !workHoursFilterKeys(parsed, workHoursSort).contains(workHoursFilterKey)) {
@@ -731,16 +840,18 @@ class _BudowaAppState extends State<BudowaApp> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      // A network failure leaves the last successful snapshot visible with
+      // its actual timestamp. A cancelled read never changes the new tab.
+      if (current()) setState(() => error = '$e');
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (current()) setState(() => _syncGate.finish(revision));
     }
   }
 
   Future<void> openReadOnlyDiagnostics() async {
     if (busy || account == null) return;
     final selectedAccount = account!;
-    setState(() { busy = true; error = null; });
+    setState(() { _syncGate.cancel(); busy = true; error = null; });
     try {
       final authorization = await selectedAccount.authentication;
       final freshToken = authorization.idToken;
@@ -783,16 +894,9 @@ class _BudowaAppState extends State<BudowaApp> {
   }
 
   Future<void> logout() async {
-    adminSession = null;
     if (mounted) setState(() {
-      account = null; token = null; role = null;
-      apiVersion = null; apiDataSource = null;
-      rows = []; sheetRowNumbers = []; cellStyles=SheetCellStyles(); employeeActive={}; employeeColors={}; exactCellStyles=false;
-      canWriteLive = false; error = null;
-      workHoursSort = WorkHoursSort.date;
-      workHoursFilterKey = null;
-      operationsSort = OperationsSort.date;
-      operationsFilterKey = null;
+      _clearSessionData();
+      busy = false; error = null;
     });
     await google.signOut();
   }
@@ -842,7 +946,7 @@ class _BudowaAppState extends State<BudowaApp> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (!loggedIn) ...[
-                      const Text('Тестовий режим. Доступ визначає сервер після перевірки Google ID token.'),
+                      const Text('Доступ до робочих таблиць визначає сервер після перевірки Google-акаунта.'),
                       const SizedBox(height: 16),
                       FilledButton.icon(
                         onPressed: busy ? null : login,
@@ -884,14 +988,7 @@ class _BudowaAppState extends State<BudowaApp> {
                         ],
                         onChanged: busy ? null : (v) {
                           if (v == null || v == book) return;
-                          setState(() {
-                            book = v;
-                            tab = v == 'hours' ? 'Робочі години' : 'Операції';
-                            rows = []; sheetRowNumbers = []; cellStyles=SheetCellStyles(); employeeActive={}; employeeColors={}; exactCellStyles=false;
-                            workHoursFilterKey = null;
-                            operationsFilterKey = null;
-                          });
-                          load();
+                          _selectTable(v,v == 'hours' ? 'Робочі години' : 'Операції');
                         },
                       ),
                       const SizedBox(height: 8),
@@ -910,12 +1007,7 @@ class _BudowaAppState extends State<BudowaApp> {
                           DropdownMenuItem(value: t, child: Text(t))).toList(),
                         onChanged: busy ? null : (v) {
                           if (v == null || v == tab) return;
-                          setState(() {
-                            tab = v; rows = []; sheetRowNumbers = []; cellStyles=SheetCellStyles(); employeeActive={}; employeeColors={}; exactCellStyles=false;
-                            workHoursFilterKey = null;
-                            operationsFilterKey = null;
-                          });
-                          load();
+                          _selectTable(book,v);
                         },
                       ),
                       const SizedBox(height: 8),
@@ -971,7 +1063,7 @@ class _BudowaAppState extends State<BudowaApp> {
                       ],
                       Row(children: [
                         Expanded(child: OutlinedButton.icon(
-                          onPressed: busy ? null : load,
+                          onPressed: busy || _syncGate.active ? null : load,
                           icon: const Icon(Icons.refresh, size: 18),
                           label: const Text('Оновити'),
                         )),
@@ -997,12 +1089,16 @@ class _BudowaAppState extends State<BudowaApp> {
                       if (!busy && rows.isNotEmpty && !exactCellStyles)
                         const Text('Кольори: перевірена схема оригіналів; точна синхронізація клітинок очікує оновлення API.',
                           style: TextStyle(fontSize:11,color:Color(0xFF9A4500))),
-                      if (busy) const LinearProgressIndicator(),
+                      Text(lastSync == null
+                          ? (_syncGate.active ? 'Синхронізація…' : 'Очікується синхронізація')
+                          : 'Оновлено: ${_syncTime(lastSync!)}${_syncGate.active ? ' • синхронізація…' : ''}',
+                        style:const TextStyle(fontSize:11,color:Color(0xFF52657A))),
+                      if (busy || _syncGate.active) const LinearProgressIndicator(),
                       const SizedBox(height: 4),
                       Expanded(
                         child: rows.isEmpty
-                          ? Center(child: Text(busy
-                              ? 'Завантаження тестових даних…'
+                          ? Center(child: Text(busy || _syncGate.active
+                              ? 'Завантаження даних…'
                               : error != null
                                 ? 'Не вдалося завантажити дані'
                                 : 'Немає рядків для показу'))
@@ -1048,3 +1144,4 @@ class _BudowaAppState extends State<BudowaApp> {
     );
   }
 }
+

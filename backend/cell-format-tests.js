@@ -33,3 +33,17 @@ assert.equal(formatted.rows.length,2);
 assert.equal(formatted.cellStyles[0][0][0],'#FF9900');
 assert.throws(()=>ctx.bgFormattedRead_({start:3,limit:2}),/INVALID_PAGE/);
 console.log('PASS bounded mock production effective format read and paging');
+
+ctx.bgTarget_=()=>({tab:'Робочі години',book:'hours',cfg:{start:4,width:3},sheet:{getMaxRows:()=>600}});
+ctx.UrlFetchApp={fetch:(url)=> {
+  assert.ok(decodeURIComponent(url).includes("'Робочі години'!A4:C503"));
+  const grid={sheets:[{data:[{startRow:3,rowData:Array.from({length:500},(_,i)=>({values:[{formattedValue:i===499?'new row':''}]}))}]}]};
+  return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(grid)};
+}};
+const bulkPage=ctx.bgFormattedRead_({book:'hours',tab:'Робочі години',start:4,limit:500,bulkRead:true});
+assert.equal(bulkPage.rows.length,500);
+assert.equal(bulkPage.rows[499][0],'new row');
+assert.equal(bulkPage.cellStyles.length,500);
+assert.throws(()=>ctx.bgFormattedRead_({start:4,limit:501,bulkRead:true}),/INVALID_PAGE/);
+assert.throws(()=>ctx.bgFormattedRead_({start:4,limit:101}),/INVALID_PAGE/);
+console.log('PASS 500 effective-format rows, physical alignment and legacy limits');

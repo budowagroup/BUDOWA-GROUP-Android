@@ -72,4 +72,15 @@ void main(){
     }
     expect(()=>verify({...valid(),'ok':false}),throwsFormatException);
   });
+  test('bulk page capability requires verified production source and role',(){
+    final response=valid();
+    expect(verify(response).maxReadRows,100);
+    response['capabilities']['maxReadRows']=500;
+    expect(verify(response).maxReadRows,500);
+    expect(verify({...response,'environment':'test'}).maxReadRows,100);
+    expect(verify({...response,'role':'admin','adminPinVerified':false}).maxReadRows,100);
+    response['capabilities']['maxReadRows']=100000;
+    expect(verify(response).maxReadRows,100);
+  });
 }
+

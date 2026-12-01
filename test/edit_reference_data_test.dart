@@ -78,4 +78,20 @@ void main() {
     final specs = lookupSpecsFor('hours', 'Історія ставок');
     expect(specs.single.formColumn, 0);
   });
+  test('bounded references request exactly the validation range and no empty page', () async {
+    final requests = <Map<String,dynamic>>[];
+    final result = await loadLookupOptions('finance','Операції',(payload) async {
+      requests.add(payload);
+      if (payload['tab'] == 'Закупівельники') {
+        return {'ok':true,'rows':List.generate(100,(i)=>['Buyer $i'])};
+      }
+      return {'ok':true,'rows':[['Категорія','Об’єкт']]};
+    });
+    expect(requests.length,2);
+    expect(requests.singleWhere((r)=>r['tab']=='Закупівельники')['limit'],100);
+    expect(requests.singleWhere((r)=>r['tab']=='Довідники')['limit'],50);
+    expect(result[2]!.length,100);
+  });
+
 }
+

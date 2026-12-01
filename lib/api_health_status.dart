@@ -15,6 +15,7 @@ class ApiHealthStatus {
   final String dataSource;
   final bool canWriteLive;
   final bool canWriteOpenWorkHours;
+  final int maxReadRows;
 
   const ApiHealthStatus({
     required this.role,
@@ -22,6 +23,7 @@ class ApiHealthStatus {
     required this.dataSource,
     required this.canWriteLive,
     this.canWriteOpenWorkHours = false,
+    this.maxReadRows = 100,
   });
 
   factory ApiHealthStatus.fromResponse(
@@ -70,8 +72,11 @@ class ApiHealthStatus {
       version: version,
       dataSource: dataSource,
       canWriteLive: canWrite,
+      maxReadRows: dataSource == 'BG Production Android API' && authorizedRole &&
+          capabilities is Map && capabilities['maxReadRows'] == 500 ? 500 : 100,
       canWriteOpenWorkHours: canWrite &&
           capabilities['openWorkHours'] == true,
     );
   }
 }
+

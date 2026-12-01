@@ -60,14 +60,13 @@ function doPost(e) {
     }
     var adminVerified = role !== 'admin' || bgAdminSessionValid_(request,user);
     var enabled = writesEnabled && adminVerified && (role === 'owner' || role === 'admin');
-    if (request.action === 'health') {
-      return bgOutput_({ok:true,role:role,version:'1.0',environment:'production',
-        dataSource:'BG Production Android API',
-        liveBooks:{hours:BG_LIVE.ids.hours,finance:BG_LIVE.ids.finance},
-        adminPinRequired:role === 'admin' && !adminVerified,
-        adminPinVerified:role === 'admin' && adminVerified,
-        capabilities:{write:enabled,create:enabled,update:enabled,openWorkHours:enabled}});
-    }
+    var healthResult={ok:true,role:role,version:'1.0',environment:'production',
+      dataSource:'BG Production Android API',
+      liveBooks:{hours:BG_LIVE.ids.hours,finance:BG_LIVE.ids.finance},
+      adminPinRequired:role === 'admin' && !adminVerified,
+      adminPinVerified:role === 'admin' && adminVerified,
+      capabilities:{write:enabled,create:enabled,update:enabled,openWorkHours:enabled,maxReadRows:500}};
+    if (request.action === 'health') return bgOutput_(healthResult);
     if (!adminVerified) throw new Error('ADMIN_PIN_REQUIRED');
     if (request.action === 'read') {
       var readResult={ok:true};
@@ -91,6 +90,18 @@ function doPost(e) {
       if (request.includePresentation === true) {
         try { readResult.presentation=bgPresentation_(request); }
         catch (presentationError) { readResult.presentationError='PRESENTATION_UNAVAILABLE'; }
+      }
+      if (request.includeHealth === true) readResult.health=healthResult;
+      // Only a verified, authorized hours reader can request the worker
+      // reference page, with the same exact effective formatting.
+      if (request.includeEmployees === true && request.book === 'hours' &&
+          request.tab !== 'Працівники') {
+        var employeeRequest={book:'hours',tab:'Працівники',start:4,limit:50};
+        try { readResult.employeePage=bgFormattedRead_(employeeRequest); }
+        catch (employeeFormatError) {
+          readResult.employeePage={rows:bgRead_(employeeRequest),
+            cellStylesError:'CELL_STYLES_UNAVAILABLE'};
+        }
       }
       return bgOutput_(readResult);
     }
@@ -168,7 +179,7 @@ function bgRead_(request) {
   var start = Number(request.start || cfg.start);
   var limit = Number(request.limit || 30);
   if (!Number.isInteger(start) || start < cfg.start ||
-      !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      !Number.isInteger(limit) || limit < 1 || limit > (request.bulkRead === true ? 500 : 100)) {
     throw new Error('INVALID_PAGE');
   }
   if (start > target.sheet.getMaxRows()) return [];
@@ -216,7 +227,7 @@ function bgFormattedRead_(request) {
   var target=bgTarget_(request,false),cfg=target.cfg;
   var start=Number(request.start||cfg.start),limit=Number(request.limit||30);
   if(!Number.isInteger(start)||start<cfg.start||
-    !Number.isInteger(limit)||limit<1||limit>100) throw new Error('INVALID_PAGE');
+    !Number.isInteger(limit)||limit<1||limit>(request.bulkRead === true ? 500 : 100)) throw new Error('INVALID_PAGE');
   if(start>target.sheet.getMaxRows()) return {rows:[],cellStyles:[]};
   var count=Math.min(limit,target.sheet.getMaxRows()-start+1);
   var column='',n=cfg.width;
@@ -741,3 +752,4 @@ function bgVerifyProductionConfig() {
   console.log('PRODUCTION_READ_OK '+tabs+'/9');
   return 'PRODUCTION_READ_OK '+tabs+'/9';
 }
+

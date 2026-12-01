@@ -33,6 +33,16 @@ jobs:
           cache: true
       - name: Generate Android scaffold
         run: flutter create --platforms=android --project-name budowa_group --org group.budowa .
+      - name: Enable network access in the release manifest
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          manifest = p.read_text()
+          if 'android.permission.INTERNET' not in manifest:
+              manifest = manifest.replace('<application', '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
+              p.write_text(manifest)
+          PYTHON
       - name: Remove incompatible generated template files
         run: |
           rm -f test/widget_test.dart
@@ -98,14 +108,14 @@ jobs:
             exit 1
           fi
           echo "✅ Required configuration is present and correctly formatted (runtime functionality still requires testing)." >> "$GITHUB_STEP_SUMMARY"
-      - name: Build production debug APK
+      - name: Build optimized production release APK
         env:
           APK_VERSION: ${{ steps.version.outputs.version_name }}
           APK_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzaFC84LFWVqNcqOaRU5YoyfL9NNBySeVLXW9gtX6APKNHD9EOU4oLm60Qs9AqceAU/exec"
         run: |
-          flutter build apk --debug \
+          flutter build apk --release \
             --build-name="$APK_VERSION" \
             --build-number="$APK_VERSION_CODE" \
             --dart-define="GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID" \
@@ -115,8 +125,9 @@ jobs:
         env:
           APK_VERSION: ${{ steps.version.outputs.version_name }}
           APK_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ANDROID_DEBUG_SHA1: ${{ secrets.ANDROID_DEBUG_SHA1 }}
         run: |
-          APK=build/app/outputs/flutter-apk/app-debug.apk
+          APK=build/app/outputs/flutter-apk/app-release.apk
           test -s "$APK"
           # APK is a ZIP container. Check every entry for corruption before upload.
           unzip -tqq "$APK"
@@ -125,11 +136,18 @@ jobs:
           unzip -Z1 "$APK" | grep -Fxq 'assets/flutter_assets/AssetManifest.bin'
           unzip -Z1 "$APK" | grep -Fxq 'assets/flutter_assets/assets/images/background.webp'
           unzip -Z1 "$APK" | grep -Fxq 'assets/flutter_assets/assets/images/splash_screen.webp'
+          APKSIGNER="$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          actual="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-1 digest: //p' | tr -d '[:space:]:')"
+          expected="$(printf '%s' "$ANDROID_DEBUG_SHA1" | tr -d '[:space:]:')"
+          test -n "$actual" && test "${actual^^}" = "${expected^^}"
           AAPT="$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           test -x "$AAPT"
           BADGING="$("$AAPT" dump badging "$APK")"
           grep -Fq "versionName='$APK_VERSION'" <<< "$BADGING"
           grep -Fq "versionCode='$APK_VERSION_CODE'" <<< "$BADGING"
+          grep -Fq "uses-permission: name='android.permission.INTERNET'" <<< "$BADGING"
+          if grep -Fq "application-debuggable" <<< "$BADGING"; then exit 1; fi
           mkdir -p versioned-apk
           cp "$APK" "versioned-apk/BUDOWA-GROUP-$APK_VERSION.apk"
           (cd versioned-apk && sha256sum "BUDOWA-GROUP-$APK_VERSION.apk" > "BUDOWA-GROUP-$APK_VERSION.apk.sha256")
@@ -138,7 +156,7 @@ jobs:
           echo "### APK compilation succeeded (runtime login not verified)" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK size: $(du -h "$APK" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
           echo "Stable signing keystore was verified before compilation." >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload debug APK
+      - name: Upload optimized release APK
         uses: actions/upload-artifact@v4
         with:
           name: budowa-group-production-apk-${{ steps.version.outputs.version_name }}
@@ -149,3 +167,4 @@ jobs:
         run: |
           echo "### Build failed" >> "$GITHUB_STEP_SUMMARY"
           echo "Open the failed step in the build job to see the exact error." >> "$GITHUB_STEP_SUMMARY"
+
