@@ -19,7 +19,8 @@ var BG_LIVE = {
   auditName: '_BG_APP_AUDIT',
   tabs: {
     hours: {
-      'Робочі години': {start:4,width:15,lastWritableRow:503,editable:[0,1,2,3,4,5,9,10,11,12,14],required:[0,1,2,3],key:0,formulas:[6,7,8,13]},
+      // Work-hours capacity follows the actual sheet; formula preflight still applies.
+      'Робочі години': {start:4,width:15,editable:[0,1,2,3,4,5,9,10,11,12,14],required:[0,1,2,3],key:0,formulas:[6,7,8,13]},
       'Розрахунок': {start:5,width:31},
       'Працівники': {start:4,width:6,lastWritableRow:53,editable:[0,1,3,4],required:[0,3],key:0,formulas:[2]},
       'Обʼєкти': {start:4,width:5,lastWritableRow:53,editable:[0,1,2,3],required:[0,2],key:0},

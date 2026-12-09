@@ -360,4 +360,15 @@ test('staged shifts still require start, reject invalid end and unrealistic brea
   ]) error(()=>ctx.bgWrite_({...hoursCreate,requestId:'stagedShiftInvalid01',values:hoursValues(values)},'owner@example.com','owner'),code);
 });
 
+test('work-hours capacity follows expanded physical rows instead of old 503 cap',()=>{
+  const cfg=ctx.BG_LIVE.tabs.hours['Робочі години'];
+  assert.equal(cfg.lastWritableRow,undefined);
+  const expanded=sheet('Робочі години',703);
+  for(let row=4;row<=528;row++) expanded.cell(row,1).value='occupied';
+  assert.equal(ctx.bgFirstEmpty_(expanded,cfg.start,cfg.key,cfg.lastWritableRow),529);
+  for(let row=529;row<=703;row++) expanded.cell(row,1).value='occupied';
+  error(()=>ctx.bgFirstEmpty_(expanded,cfg.start,cfg.key,cfg.lastWritableRow),'SHEET_FULL');
+  assert.equal(ctx.BG_LIVE.tabs.finance['Операції'].lastWritableRow,5006);
+});
+
 console.log('Write integration tests passed: '+count);
