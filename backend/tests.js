@@ -17,8 +17,10 @@ const ctx={
   })},
   SpreadsheetApp:{openById:id=>{
     opened.push(id);
-    return {getSheetByName:()=>({getMaxRows:()=>100,
-      getRange:()=>({getDisplayValues:()=>[['value']]})})};
+    return {getSheetByName:name=>({getMaxRows:()=>100,getMaxColumns:()=>6,
+      getRange:row=>({getDisplayValues:()=>name==='Працівники'&&row===3
+        ? [['Працівник','Посада','Ставка netto/год','Активний','Примітка','Активні працівники']]
+        : [['value']]})})};
   }},
   Utilities:{
     parseDate:iso=>new Date(iso+'T00:00:00Z'),
@@ -235,3 +237,4 @@ test('one bulk read includes health and employee styles only for authorized hour
   assert.equal(call({...req,idToken:'admin'}).error,'ADMIN_PIN_REQUIRED');
   ctx.bgAdminSessionValid_=()=>true;ctx.bgFormattedRead_=old;
 });
+

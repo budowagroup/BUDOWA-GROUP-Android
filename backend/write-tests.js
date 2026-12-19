@@ -72,6 +72,9 @@ const finance=sheet('Операції');
 const buyer=sheet('Закупівельники');
 const hours=sheet('Робочі години');
 const payroll=sheet('Працівники');
+const workerHeaders=['Працівник','Посада','Ставка netto/год','Активний','Примітка','Активні працівники'];
+workerHeaders.forEach((v,i)=>payroll.cell(3,i+1).value=v);
+payroll.getMaxColumns=()=>6;
 const projects=sheet('Обʼєкти');
 const directories=sheet('Довідники');
 buyer.cell(4,1).value='Ігор';
@@ -371,4 +374,94 @@ test('work-hours capacity follows expanded physical rows instead of old 503 cap'
   assert.equal(ctx.BG_LIVE.tabs.finance['Операції'].lastWritableRow,5006);
 });
 
+
+// Regression: the real production sheet inserted 'Контакти' at column C.
+test('worker read retains the APK contract after a contact column is inserted',()=>{
+  payroll.getMaxColumns=()=>7;
+  ['Працівник','Посада','Контакти','Ставка netto/год','Активний','Примітка','Активні працівники']
+    .forEach((v,i)=>payroll.cell(3,i+1).value=v);
+  ['Test Employee','Builder','private contact','35,00 zł','Так','','Test Employee']
+    .forEach((v,i)=>payroll.cell(4,i+1).value=v);
+  payroll.cell(4,3).formula='';
+  payroll.cell(4,4).formula='=CALCULATE()';
+  ['Inactive Employee','Builder','','30,00 zł','Ні','Звільнений 02.12.2026','']
+    .forEach((v,i)=>payroll.cell(5,i+1).value=v);
+  const rows=ctx.bgRead_({book:'hours',tab:'Працівники',start:4,limit:2});
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)),[
+    ['Test Employee','Builder','35,00 zł','Так','','Test Employee'],
+    ['Inactive Employee','Builder','30,00 zł','Ні','Звільнений 02.12.2026','']
+  ]);
+});
+test('new hours validate active names, never dismissal notes',()=>{
+  const target=ctx.bgTarget_({book:'hours',tab:'Робочі години'},true);
+  ctx.bgValidateRefs_(target,hoursValues(),null);
+  for(const name of ['Inactive Employee','Звільнений 02.12.2026'])
+    error(()=>ctx.bgValidateRefs_(target,hoursValues({'1':name}),null),'EMPLOYEE_NOT_FOUND');
+});
+test('formatted worker page preserves matching cell styles and logical columns',()=>{
+  ctx.ScriptApp={getOAuthToken:()=> 'mock-token'};
+  ctx.UrlFetchApp={fetch:url=>{
+    assert.ok(decodeURIComponent(url).includes("'Працівники'!A4:G4"));
+    const values=['Test Employee','Builder','private contact','35,00 zł','Так','','Test Employee']
+      .map((formattedValue,i)=>({formattedValue,effectiveFormat:{backgroundColor:{red:i/10}}}));
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({sheets:[{data:[{startRow:3,rowData:[{values}]}]}]})};
+  }};
+  const page=ctx.bgFormattedRead_({book:'hours',tab:'Працівники',start:4,limit:1});
+  assert.deepEqual(JSON.parse(JSON.stringify(page.rows[0])),['Test Employee','Builder','35,00 zł','Так','','Test Employee']);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.cellStyles[0].map(x=>x[0]))),['#000000','#1A0000','#4D0000','#660000','#800000','#990000']);
+});
+test('worker update maps active flag and note correctly, preserving contacts and rate formula',()=>{
+  const req={action:'update',book:'hours',tab:'Працівники',rowNumber:4,requestId:'shiftedWorkerUpdate001',
+    expected:{'0':'Test Employee','1':'Builder','3':'Так','4':''},
+    values:{'0':'Test Employee','1':'Foreman','3':'Ні','4':'Updated note'}};
+  assert.equal(ctx.bgWrite_(req,'owner@example.com','owner').rowNumber,4);
+  assert.equal(payroll.cell(4,2).value,'Foreman');
+  assert.equal(payroll.cell(4,3).value,'private contact');
+  assert.equal(payroll.cell(4,4).formula,'=CALCULATE()');
+  assert.equal(payroll.cell(4,5).value,'Ні');
+  assert.equal(payroll.cell(4,6).value,'Updated note');
+  const log=ctx.bgHistoryEvents_({book:'hours',tab:'Працівники'}).events[0];
+  assert.ok(log.changes.some(c=>c.column===5&&c.field==='Активний'&&c.after==='Ні'));
+  assert.ok(log.changes.some(c=>c.column===6&&c.field==='Примітка'&&c.after==='Updated note'));
+});
+test('worker creation leaves contacts and both calculated columns untouched',()=>{
+  payroll.cell(6,4).formula='=CALCULATE()';
+  const req={action:'create',book:'hours',tab:'Працівники',requestId:'shiftedWorkerCreate001',
+    values:{'0':'New Test Worker','1':'Builder','3':'Так','4':'Note'}};
+  assert.equal(ctx.bgWrite_(req,'owner@example.com','owner').rowNumber,6);
+  assert.equal(payroll.cell(6,1).value,'New Test Worker');
+  assert.equal(payroll.cell(6,3).value,'');
+  assert.equal(payroll.cell(6,4).formula,'=CALCULATE()');
+  assert.equal(payroll.cell(6,5).value,'Так');
+  assert.equal(payroll.cell(6,6).value,'Note');
+});
+test('worker rollback uses physical columns and never overwrites contacts or formulas',()=>{
+  const req={action:'update',book:'hours',tab:'Працівники',rowNumber:4,requestId:'shiftedWorkerRollback01',
+    expected:{'0':'Test Employee','1':'Foreman','3':'Ні','4':'Updated note'},
+    values:{'0':'Test Employee','1':'Other role','3':'Так','4':'Another note'}};
+  payroll.setFailOnce(4,6);
+  error(()=>ctx.bgWrite_(req,'owner@example.com','owner'),'WRITE_FAILED_ROLLED_BACK');
+  assert.equal(payroll.cell(4,2).value,'Foreman');
+  assert.equal(payroll.cell(4,3).value,'private contact');
+  assert.equal(payroll.cell(4,4).formula,'=CALCULATE()');
+  assert.equal(payroll.cell(4,5).value,'Ні');
+  assert.equal(payroll.cell(4,6).value,'Updated note');
+});
+test('worker create rejects a nameless row that already contains contacts',()=>{
+  payroll.cell(7,3).value='unassigned contact';
+  payroll.cell(7,4).formula='=CALCULATE()';
+  const req={action:'create',book:'hours',tab:'Працівники',requestId:'orphanContactWorker01',
+    values:{'0':'Unsafe Worker','1':'','3':'Так','4':''}};
+  error(()=>ctx.bgWrite_(req,'owner@example.com','owner'),'CREATE_TARGET_NOT_EMPTY');
+  assert.equal(payroll.cell(7,3).value,'unassigned contact');
+  assert.equal(payroll.cell(7,1).value,'');
+});
+test('worker read and write fail closed when a required header is missing or duplicate',()=>{
+  payroll.cell(3,7).value='Примітка';
+  error(()=>ctx.bgRead_({book:'hours',tab:'Працівники',start:4,limit:1}),'WORKER_SCHEMA_MISMATCH');
+  error(()=>ctx.bgWrite_({action:'create',book:'hours',tab:'Працівники',requestId:'badSchemaWorker01',values:{'0':'Unsafe','1':'','3':'Так','4':''}},'owner@example.com','owner'),'WORKER_SCHEMA_MISMATCH');
+  assert.equal(payroll.cell(7,1).value,'');
+});
+
 console.log('Write integration tests passed: '+count);
+

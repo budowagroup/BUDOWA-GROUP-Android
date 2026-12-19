@@ -162,6 +162,34 @@ function bgVerify_(token) {
   }
   return {email:String(data.email).trim().toLowerCase(),sub:String(data.sub)};
 }
+// Preserve the six-column APK contract while resolving physical worker columns
+// by the verified header row. The additional Contacts column is never exposed
+// or written by existing Android clients; missing/ambiguous headers fail closed.
+function bgWorkerColumns_(sheet) {
+  var headers=sheet.getRange(3,1,1,sheet.getMaxColumns()).getDisplayValues()[0]
+    .map(function(value){return String(value).trim();});
+  var expected=['Працівник','Посада','Ставка netto/год','Активний','Примітка','Активні працівники'];
+  return expected.map(function(label){
+    var index=headers.indexOf(label);
+    if(index<0 || index!==headers.lastIndexOf(label)) throw new Error('WORKER_SCHEMA_MISMATCH');
+    return index;
+  });
+}
+function bgPhysicalColumn_(target,index) {
+  return target.columns ? target.columns[index] : index;
+}
+function bgPhysicalWidth_(target) {
+  return target.columns ? Math.max.apply(null,target.columns)+1 : target.cfg.width;
+}
+function bgLogicalRows_(target,rows) {
+  if(!target.columns) return rows;
+  return rows.map(function(row){
+    return target.columns.map(function(index){return row[index];});
+  });
+}
+function bgDisplayRows_(target,start,count) {
+  return bgLogicalRows_(target,target.sheet.getRange(start,1,count,bgPhysicalWidth_(target)).getDisplayValues());
+}
 function bgTarget_(request, allowWrite) {
   var book = request.book, tab = request.tab;
   if (book !== 'hours' && book !== 'finance') throw new Error('INVALID_BOOK');
@@ -172,7 +200,9 @@ function bgTarget_(request, allowWrite) {
   var spreadsheet = SpreadsheetApp.openById(BG_LIVE.ids[book]);
   var sheet = spreadsheet.getSheetByName(tab);
   if (!sheet) throw new Error('SHEET_MISSING');
-  return {sheet:sheet,spreadsheet:spreadsheet,cfg:cfg,book:book,tab:tab};
+  var target={sheet:sheet,spreadsheet:spreadsheet,cfg:cfg,book:book,tab:tab};
+  if(book==='hours' && tab==='Працівники') target.columns=bgWorkerColumns_(sheet);
+  return target;
 }
 function bgRead_(request) {
   var target = bgTarget_(request,false);
@@ -185,7 +215,7 @@ function bgRead_(request) {
   }
   if (start > target.sheet.getMaxRows()) return [];
   var count = Math.min(limit,target.sheet.getMaxRows()-start+1);
-  return target.sheet.getRange(start,1,count,cfg.width).getDisplayValues();
+  return bgDisplayRows_(target,start,count);
 }
 // effectiveFormat includes evaluated conditional formatting, unlike raw
 // user-entered format. Keep values and styles in the same API response.
@@ -231,7 +261,8 @@ function bgFormattedRead_(request) {
     !Number.isInteger(limit)||limit<1||limit>(request.bulkRead === true ? 500 : 100)) throw new Error('INVALID_PAGE');
   if(start>target.sheet.getMaxRows()) return {rows:[],cellStyles:[]};
   var count=Math.min(limit,target.sheet.getMaxRows()-start+1);
-  var column='',n=cfg.width;
+  var width=bgPhysicalWidth_(target);
+  var column='',n=width;
   while(n>0){n--;column=String.fromCharCode(65+n%26)+column;n=Math.floor(n/26);}
   var range="'"+target.tab.replace(/'/g,"''")+"'!A"+start+':'+column+(start+count-1);
   var fields='properties(spreadsheetTheme),sheets(data(startRow,startColumn,rowData(values(formattedValue,effectiveFormat(backgroundColor,backgroundColorStyle,textFormat(foregroundColor,foregroundColorStyle))))))';
@@ -240,7 +271,8 @@ function bgFormattedRead_(request) {
   var response=UrlFetchApp.fetch(url,{headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},
     muteHttpExceptions:true,followRedirects:false});
   if(response.getResponseCode()!==200) throw new Error('CELL_STYLES_UNAVAILABLE');
-  return bgFormattedPage_(JSON.parse(response.getContentText()),start,count,cfg.width);
+  var page=bgFormattedPage_(JSON.parse(response.getContentText()),start,count,width);
+  return {rows:bgLogicalRows_(target,page.rows),cellStyles:bgLogicalRows_(target,page.cellStyles)};
 }
 // Read presentation metadata only from the configured original workbooks.
 // Match exact-value conditional formatting rules without evaluating formulas.
@@ -307,6 +339,7 @@ function bgLastDataRow_(request) {
   if (target.book==='finance' && target.tab==='Панель') return last;
   var columns=target.tab==='Довідники' ? [0,1] :
     [typeof cfg.key==='number' ? cfg.key : 0];
+  columns=columns.map(function(index){return bgPhysicalColumn_(target,index);});
   var first=Math.min.apply(null,columns),end=Math.max.apply(null,columns);
   var displays=sheet.getRange(cfg.start,first+1,last-cfg.start+1,end-first+1)
     .getDisplayValues();
@@ -366,7 +399,7 @@ function bgAuditChanges_(target,before,after) {
   return target.cfg.editable.filter(function(index){
     return String(before[index]||'')!==String(after[index]||'');
   }).map(function(index){
-    return {column:index+1,field:fields[index]||('Колонка '+(index+1)),
+    return {column:bgPhysicalColumn_(target,index)+1,field:fields[index]||('Колонка '+(index+1)),
       before:String(before[index]||''),after:String(after[index]||'')};
   });
 }
@@ -450,8 +483,11 @@ function bgValidateRefs_(target,values,previous) {
   }
   if (target.book==='hours' && (target.tab==='Робочі години' ||
       target.tab==='Історія ставок')) {
-    var employees=target.spreadsheet.getSheetByName('Працівники')
-      .getRange(target.tab==='Робочі години'?'F4:F53':'A4:A53').getDisplayValues().map(function(r){return r[0].trim();});
+    var workerSheet=target.spreadsheet.getSheetByName('Працівники');
+    if(!workerSheet) throw new Error('SHEET_MISSING');
+    var workerColumns=bgWorkerColumns_(workerSheet);
+    var workerColumn=workerColumns[target.tab==='Робочі години'?5:0]+1;
+    var employees=workerSheet.getRange(4,workerColumn,50,1).getDisplayValues().map(function(r){return r[0].trim();});
     var employeeName=target.tab==='Робочі години' ? values['1'] : values['0'];
     if (employees.indexOf(employeeName)<0 && !retained(target.tab==='Робочі години'?1:0)) {
       throw new Error('EMPLOYEE_NOT_FOUND');
@@ -535,7 +571,7 @@ function bgValidateUnique_(target,values,rowNumber) {
       tab!=='Закупівельники' && tab!=='Довідники') return;
   var name=values['0'].toLowerCase();
   var cfg=target.cfg, start=cfg.start;
-  var keys=target.sheet.getRange(start,1,target.sheet.getMaxRows()-start+1,1)
+  var keys=target.sheet.getRange(start,bgPhysicalColumn_(target,0)+1,target.sheet.getMaxRows()-start+1,1)
     .getDisplayValues();
   for (var i=0;i<keys.length;i++) {
     if (start+i!==rowNumber && keys[i][0].trim().toLowerCase()===name) {
@@ -600,14 +636,14 @@ function bgWrite_(request,email,role) {
     }
     var row,current=null;
     if (request.action==='create') {
-      row=bgFirstEmpty_(target.sheet,cfg.start,cfg.key,cfg.lastWritableRow);
+      row=bgFirstEmpty_(target.sheet,cfg.start,bgPhysicalColumn_(target,cfg.key),cfg.lastWritableRow);
     } else {
       row=Number(request.rowNumber);
       if (!Number.isInteger(row) || row<cfg.start ||
           row>Math.min(target.sheet.getMaxRows(),cfg.lastWritableRow||target.sheet.getMaxRows())) throw new Error('INVALID_ROW');
       var expected=request.expected;
       if (!expected || typeof expected!=='object') throw new Error('EXPECTED_REQUIRED');
-      current=target.sheet.getRange(row,1,1,cfg.width).getDisplayValues()[0];
+      current=bgDisplayRows_(target,row,1)[0];
       if (!current[cfg.key]) throw new Error('ROW_NOT_FOUND');
       for (var i=0;i<cfg.editable.length;i++) {
         var idx=cfg.editable[i], key=String(idx);
@@ -622,7 +658,7 @@ function bgWrite_(request,email,role) {
     if (request.action==='update' &&
         (target.tab==='Працівники' || target.tab==='Обʼєкти' ||
          target.tab==='Закупівельники' || target.tab==='Довідники')) {
-      var existingName=target.sheet.getRange(row,1).getDisplayValue().trim();
+      var existingName=target.sheet.getRange(row,bgPhysicalColumn_(target,0)+1).getDisplayValue().trim();
       if (values['0']!==existingName) {
         throw new Error('RENAME_REQUIRES_MIGRATION');
       }
@@ -646,17 +682,24 @@ function bgWrite_(request,email,role) {
     }
 
     (cfg.formulas||[]).forEach(function(column){
-      if (!target.sheet.getRange(row,column+1).getFormula()) {
+      if (!target.sheet.getRange(row,bgPhysicalColumn_(target,column)+1).getFormula()) {
         throw new Error('MISSING_FORMULA_ROW');
       }
     });
     // PRE-FLIGHT ALL FIELDS before touching any data cell.
     // On create, do not overwrite leftovers in an apparently empty key row.
     var snapshot=[];
-    var before=target.sheet.getRange(row,1,1,cfg.width).getDisplayValues()[0];
+    var before=bgDisplayRows_(target,row,1)[0];
+    if(request.action==='create' && target.columns) {
+      // An existing contact on a nameless row must not be assigned to a new worker.
+      var physical=target.sheet.getRange(row,1,1,bgPhysicalWidth_(target)).getValues()[0];
+      if(physical.some(function(value,index){
+        return target.columns.indexOf(index)<0 && value!=='' && value!==null;
+      })) throw new Error('CREATE_TARGET_NOT_EMPTY');
+    }
     for (var p=0;p<cfg.editable.length;p++) {
       var allowedColumn=cfg.editable[p];
-      var existingCell=target.sheet.getRange(row,allowedColumn+1);
+      var existingCell=target.sheet.getRange(row,bgPhysicalColumn_(target,allowedColumn)+1);
       if (existingCell.getFormula()) throw new Error('FORMULA_CELL_PROTECTED');
       var existingValue=existingCell.getValue();
       if (request.action==='create' && existingValue!=='' &&
@@ -692,7 +735,7 @@ function bgWrite_(request,email,role) {
       audit.getRange(ledgerRow,2).setNumberFormat('dd.MM.yyyy hh:mm:ss');
       for (var j=0;j<snapshot.length;j++) {
         var col=snapshot[j].column;
-        var dest=target.sheet.getRange(row,col+1);
+        var dest=target.sheet.getRange(row,bgPhysicalColumn_(target,col)+1);
         dest.setValue(parsed[col]);
         if (parsed[col] instanceof Date) dest.setNumberFormat('dd.MM.yyyy');
         if (target.tab==='Робочі години' && (col===3||col===4)) {
@@ -702,7 +745,7 @@ function bgWrite_(request,email,role) {
       SpreadsheetApp.flush();
       var result={ok:true,action:request.action,book:target.book,tab:target.tab,
         rowNumber:row};
-      var after=target.sheet.getRange(row,1,1,cfg.width).getDisplayValues()[0];
+      var after=bgDisplayRows_(target,row,1)[0];
       // Record the actual displayed values after Sheets applies its formatting.
       audit.getRange(ledgerRow,8).setValue(JSON.stringify(result));
       audit.getRange(ledgerRow,10).setValue(JSON.stringify(bgAuditChanges_(target,before,after)));
@@ -716,7 +759,7 @@ function bgWrite_(request,email,role) {
       try {
         for (var q=0;q<snapshot.length;q++) {
           var original=snapshot[q];
-          var cell=target.sheet.getRange(row,original.column+1);
+          var cell=target.sheet.getRange(row,bgPhysicalColumn_(target,original.column)+1);
           cell.setValue(original.value);
           cell.setNumberFormat(original.format);
         }
@@ -745,7 +788,7 @@ function bgVerifyProductionConfig() {
     Object.keys(BG_LIVE.tabs[book]).forEach(function(tab) {
       var target=bgTarget_({book:book,tab:tab},false);
       if(target.spreadsheet.getId()!==BG_LIVE.ids[book] ||
-         target.sheet.getMaxColumns()<target.cfg.width) throw new Error('PRODUCTION_SCHEMA_MISMATCH');
+         target.sheet.getMaxColumns()<bgPhysicalWidth_(target)) throw new Error('PRODUCTION_SCHEMA_MISMATCH');
       bgRead_({book:book,tab:tab,start:target.cfg.start,limit:1});
       tabs++;
     });
@@ -753,4 +796,5 @@ function bgVerifyProductionConfig() {
   console.log('PRODUCTION_READ_OK '+tabs+'/9');
   return 'PRODUCTION_READ_OK '+tabs+'/9';
 }
+
 
